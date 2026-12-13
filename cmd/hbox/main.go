@@ -35,12 +35,17 @@ Avoid editing SSH config or Sheprd devices during spawn, attach and destroy.`
 
 var validName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,25}[a-z0-9])?$`)
 
+var errTerminated = errors.New("terminated")
+
 func main() {
 	if err := os.Unsetenv("OPENSHELL_GATEWAY_ENDPOINT"); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	if err := run(os.Args[1:]); err != nil {
+		if errors.Is(err, errTerminated) {
+			os.Exit(143)
+		}
 		if errors.Is(err, context.Canceled) {
 			os.Exit(130)
 		}
@@ -143,33 +148,22 @@ func run(args []string) error {
 		}
 	}
 	var box sandboxInfo
+	var w window
 	var err error
-	if action == "spawn" {
-		_, err = windowArgs()
-	} else {
+	if action != "spawn" {
 		box, err = managed(context.Background(), name)
+		if err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return err
+	if action == "spawn" || action == "attach" {
+		w, err = windowArgs()
+		if err != nil {
+			return err
+		}
 	}
 	if action == "spawn" || action == "collect" {
-		// Defer exit only while a transfer owns temporary files.
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		if action == "spawn" {
-			box, err = spawn(ctx, name, empty)
-		} else {
-			err = collect(ctx, name, box.Labels["hbox-base"])
-		}
-		interrupted := ctx.Err()
-		stop()
-		if interrupted != nil {
-			return interrupted
-		}
-		// Ctrl+C reaches the whole foreground group. The child may exit
-		// before NotifyContext delivers the same interrupt to hbox.
-		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.Sys().(syscall.WaitStatus).Signal() == syscall.SIGINT {
-			return context.Canceled
-		}
+		box, err = transfer(action, name, empty, box)
 		if err != nil || action == "collect" {
 			return err
 		}
@@ -184,7 +178,7 @@ func run(args []string) error {
 		if box.Phase != "Ready" {
 			return nil
 		}
-		live, err := terminals(name)
+		live, err := terminals(context.Background(), name)
 		if err != nil {
 			return err
 		}
@@ -211,8 +205,40 @@ func run(args []string) error {
 		}
 		return syscall.Exec(path, []string{"herdr-core", "attach", "hbox-" + name + "/shell"}, os.Environ())
 	default:
-		return openDevice(name, box.ID)
+		return w.openDevice(name, box.ID)
 	}
+}
+
+// Defer exit only while a transfer owns temporary files. Separate signal
+// contexts preserve the shell exit code without parsing signal descriptions.
+func transfer(action, name string, empty bool, box sandboxInfo) (sandboxInfo, error) {
+	term, stopTerm := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stopTerm()
+	ctx, stop := signal.NotifyContext(term, os.Interrupt)
+	defer stop()
+
+	var err error
+	if action == "spawn" {
+		box, err = spawn(ctx, name, empty)
+	} else {
+		err = collect(ctx, name, box.Labels["hbox-base"])
+	}
+	if term.Err() != nil {
+		return box, errTerminated
+	}
+	if ctx.Err() != nil {
+		return box, ctx.Err()
+	}
+	// A child may receive a group signal before hbox does.
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		switch exit.Sys().(syscall.WaitStatus).Signal() {
+		case syscall.SIGINT:
+			return box, context.Canceled
+		case syscall.SIGTERM:
+			return box, errTerminated
+		}
+	}
+	return box, err
 }
 
 func destroy(name, id string) error {

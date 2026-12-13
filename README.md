@@ -167,15 +167,20 @@ conflicting entries before retrying.
 
 ## Development
 
-Run these checks on Linux with Go, Git, Bash, coreutils and `flock` from
+Run these required offline checks on Linux with Go, Git, Bash, coreutils and `flock` from
 util-linux. The tests use temporary homes and Git repositories, and simulate
 OpenShell, skopeo, Herdr and Sheprd. They require no gateway or credentials.
 
 ```sh
 go test ./...
 go mod tidy -diff
+go build -o /dev/null ./cmd/hbox
 mise x golangci-lint@2.16.0 -- golangci-lint run
 ```
+
+The tests exercise Git round trips, interrupted transfers and device changes
+through concrete command sequences. For the pilot, these cover the known
+failure cases without maintaining separate input generators or a state model.
 
 Before switching an existing installation, compare both versions on a disposable
 repository and sandbox. Check login, device selection, Bash signals and detach,

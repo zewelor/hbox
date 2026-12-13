@@ -53,6 +53,7 @@ func spawn(ctx context.Context, name string, empty bool) (sandboxInfo, error) {
 	defer func() { reportCleanup(os.RemoveAll(tmp)) }()
 	bundle := filepath.Join(tmp, "project.bundle")
 	args := []string{"--name", name, "--label", label}
+	var base string
 	if !empty {
 		format, err := output(commandContext(ctx, "git", "rev-parse", "--show-object-format"))
 		if err != nil {
@@ -64,7 +65,7 @@ func spawn(ctx context.Context, name string, empty bool) (sandboxInfo, error) {
 		if err := execute(commandContext(ctx, "git", "bundle", "create", bundle, "HEAD")); err != nil {
 			return box, err
 		}
-		base, err := bundleHead(ctx, "list-heads", bundle)
+		base, err = bundleHead(ctx, "list-heads", bundle)
 		if err != nil {
 			return box, err
 		}
@@ -92,8 +93,17 @@ func spawn(ctx context.Context, name string, empty bool) (sandboxInfo, error) {
 		return box, err
 	}
 	box, err = managed(ctx, name)
-	if err != nil || empty {
+	if err != nil {
 		return box, err
+	}
+	if box.ID == "" {
+		return box, fmt.Errorf("%s: missing sandbox ID", name)
+	}
+	if empty {
+		return box, nil
+	}
+	if box.Labels["hbox-base"] != base {
+		return box, fmt.Errorf("%s: sandbox base does not match the project bundle, upload cancelled", name)
 	}
 	fmt.Printf("If setup fails, inspect with hbox shell %s before retrying.\n", name)
 	if err := execute(sandbox(ctx, "upload", "--no-git-ignore", name, bundle, "/sandbox/project.bundle")); err != nil {
@@ -139,7 +149,7 @@ func collect(ctx context.Context, name, base string) error {
 	defer func() { reportCleanup(os.Remove(f.Name())) }()
 	cmd := remote(ctx, name, "bash", "-ec", `
 cd /sandbox/work
-changes=$(git status --porcelain)
+changes=$(git status --porcelain --untracked-files=normal)
 if [[ -n $changes ]]; then
     echo "Commit or clean the sandbox changes before collecting." >&2
     exit 1

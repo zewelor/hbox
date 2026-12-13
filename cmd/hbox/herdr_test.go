@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"strings"
 	"syscall"
@@ -9,26 +11,36 @@ import (
 	"time"
 )
 
+const oldTarget = "openshell sandbox exec -g pilot --workspace default -n demo --no-tty --no-login-shell -- /bin/sh -c"
+const viaTarget = "env -u OPENSHELL_GATEWAY_ENDPOINT " + oldTarget
+
+func setupMachine(t *testing.T) {
+	t.Helper()
+	t.Setenv("TARGET", viaTarget)
+	tool(t, "herdr-core", `case "$*" in
+ "machine ls") printf '{"machines":[{"name":"hbox-demo","temporary":true,"via":true,"target":"%s"}]}' "$TARGET";;
+ "machine rm hbox-demo") touch removed;;
+ "machine add "*) ;;
+ *) exit 99;;
+esac`)
+}
+
 func TestMachine(t *testing.T) {
 	setup(t)
-	const old = "openshell sandbox exec -g pilot --workspace default -n demo --no-tty --no-login-shell -- /bin/sh -c"
-	const via = "env -u OPENSHELL_GATEWAY_ENDPOINT " + old
-	tool(t, "herdr-core", `if [[ "$*" == "machine ls" ]]; then
- printf '{"machines":[{"name":"hbox-demo","temporary":true,"via":true,"target":"%s"}]}' "$TARGET"
- fi`)
-	for _, target := range []string{old, via, strings.Replace(old, "pilot", "other", 1)} {
+	setupMachine(t)
+	for _, target := range []string{oldTarget, viaTarget, strings.Replace(oldTarget, "pilot", "other", 1)} {
 		t.Setenv("TARGET", target)
 		put(t, "calls", "")
 		err := machine("demo", false)
 		calls := read(t, "calls")
-		if target == old {
+		if target == oldTarget {
 			if err != nil {
 				t.Fatal(err)
 			}
-			contains(t, calls, "machine rm hbox-demo\nherdr-core machine add --temp --name hbox-demo --via "+via)
+			contains(t, calls, "machine rm hbox-demo\nherdr-core machine add --temp --name hbox-demo --via "+viaTarget)
 		} else {
 			check(t, calls, "herdr-core machine ls\n")
-			if (err == nil) != (target == via) {
+			if (err == nil) != (target == viaTarget) {
 				t.Fatalf("%s: %v", target, err)
 			}
 		}
@@ -87,6 +99,7 @@ func setupGUI(t *testing.T) {
 	t.Setenv("MODE", "new")
 	t.Setenv("BASH_INFO", `{"argv":["/bin/bash"],"state":"live","pid":5}`)
 	tool(t, "openshell", `case "$*" in
+ *"sandbox create"*) touch created;;
  *"sandbox get"*) echo "$BOX";;
  *"ssh-config"*) `+sshConfig+`;;
  *"hc ls"*)
@@ -114,7 +127,9 @@ esac`)
 [[ "$*" == "window list --json" || "$*" == *" --window 1000000 --json" ]]
 tab() { printf '{"host":"%s","kind":"core_terminal","location":"t%s","workspace":"%s","id":%s}' "$HOST" "$1" "$2" "900719925474099$1"; }
 case "$1 $2" in
- "window list") echo '[{"active":false,"id":2},{"active":true,"id":1000000}]';;
+ "window list")
+    if [[ -f created ]]; then echo '[{"active":true,"id":2}]'
+    else echo '[{"active":false,"id":2},{"active":true,"id":1000000}]'; fi;;
  "host list") printf '[{"id":"%s","status":"online"}]' "$HOST";;
  "host select") [[ "$3" == "$HOST" ]]; echo null;;
  "tab list")
@@ -151,9 +166,9 @@ func TestAttachExisting(t *testing.T) {
 	}
 }
 
-func TestAttachNew(t *testing.T) {
+func TestSpawnKeepsWindow(t *testing.T) {
 	setupGUI(t)
-	_, stderr := cli(t, "", 0, "attach", "demo")
+	_, stderr := cli(t, "", 0, "spawn", "--empty", "demo")
 	contains(t, stderr, "new Codex process")
 	calls := read(t, "calls")
 	contains(t, calls, "--name codex -- env SSL_CERT_FILE=", "codex --no-daemon", "--name shell -- bash -i", "herdr-core send hbox-demo/t3 hc attach codex")
@@ -189,11 +204,42 @@ func TestAttachmentTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		bash := terminal{Argv: []string{"/bin/bash"}, State: "live", PID: 5}
 		start := time.Now()
-		err := waitFor("Codex attachment timed out", func() (bool, error) {
+		err := waitFor("Codex attachment timed out", func(context.Context) (bool, error) {
 			return bash.attached(), nil
 		})
 		if err == nil || err.Error() != "Codex attachment timed out" || time.Since(start) < 20*time.Second {
 			t.Fatalf("unattached Bash after %s: %v", time.Since(start), err)
 		}
 	})
+}
+
+func TestLateAttachment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		err := waitFor("too late", func(context.Context) (bool, error) {
+			time.Sleep(21 * time.Second)
+			return true, nil
+		})
+		if err == nil || err.Error() != "too late" {
+			t.Fatalf("accepted late attachment: %v", err)
+		}
+	})
+}
+
+func TestExpiredReadinessProbes(t *testing.T) {
+	setupGUI(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+
+	w := window("1000000")
+	host := "ssh:" + key
+	hostErr := w.call(ctx, nil, "host", "list")
+	_, tabsErr := w.tabs(ctx, host)
+	_, infoErr := info(ctx, "hbox-demo/t2")
+	_, terminalsErr := terminals(ctx, "demo")
+	for _, err := range []error{hostErr, tabsErr, infoErr, terminalsErr} {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("expected expired probe, got %v", err)
+		}
+	}
+	check(t, read(t, "calls"), "")
 }

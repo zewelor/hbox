@@ -223,6 +223,24 @@ func TestDestroy(t *testing.T) {
 	}
 }
 
+func TestDestroyRegisteredDevice(t *testing.T) {
+	setupDevice(t)
+	addDevice(t)
+	setupMachine(t)
+	t.Setenv("BOX", strings.Replace(managedBox, "one", uid, 1))
+	tool(t, "openshell", `case "$2" in
+ get) echo "$BOX";;
+ delete)
+    [[ -f removed && ! -e .ssh/config.d/hbox-openshell-demo ]]
+    [[ -f state/herdr/client/endpoints.json ]]
+    ! grep -q hbox-demo state/herdr/client/endpoints.json || exit 98;;
+ *) exit 99;;
+esac`)
+	cli(t, "demo\n", 0, "destroy", "demo")
+	contains(t, read(t, "calls"), "sandbox delete")
+	check(t, read(t, config), originalSSH)
+}
+
 func TestReplacedSandbox(t *testing.T) {
 	setup(t)
 	for _, count := range []string{"2", "3"} {

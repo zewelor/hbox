@@ -26,8 +26,10 @@ func command(tool string, args ...string) *exec.Cmd {
 func commandContext(ctx context.Context, tool string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, tool, args...)
 	if ctx.Done() != nil {
-		// Let Git and OpenShell clean up on interrupt before forcing a stuck child to exit.
-		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+		// Stop timed probes immediately. Give interrupted transfers time to clean up.
+		if _, timed := ctx.Deadline(); !timed {
+			cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+		}
 		cmd.WaitDelay = 2 * time.Second
 	}
 	cmd.Stdin = os.Stdin

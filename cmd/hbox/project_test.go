@@ -26,9 +26,15 @@ func TestProjectRoundTrip(t *testing.T) {
 	}
 	git(t, ".", "init", "-q", "-b", "main", "Demo")
 	t.Chdir("Demo")
+	git(t, ".", "remote", "add", "origin", "https://example.invalid/private")
+	git(t, ".", "config", "user.name", "Test")
+	git(t, ".", "config", "user.email", "test@example.org")
+	put(t, "tracked", "previous")
+	git(t, ".", "add", "tracked")
+	git(t, ".", "commit", "-qm", "parent")
 	put(t, "tracked", "committed")
 	git(t, ".", "add", "tracked")
-	git(t, ".", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
+	git(t, ".", "commit", "-qm", "base")
 	base := git(t, ".", "rev-parse", "HEAD")
 	put(t, "tracked", "staged")
 	git(t, ".", "add", "tracked")
@@ -52,6 +58,7 @@ esac`)
 	contains(t, read(t, home+"/calls"), "--name demo", "--label hbox-base="+base)
 	check(t, git(t, work, "rev-parse", "HEAD"), base)
 	check(t, read(t, work+"/tracked"), "committed")
+	check(t, git(t, work, "show", "HEAD^:tracked"), "previous")
 	absent(t, work+"/.env")
 	check(t, git(t, work, "remote"), "")
 	_, stderr = cli(t, "", 1, "collect", "demo")
@@ -65,6 +72,14 @@ esac`)
 	contains(t, stderr, "Commit or clean")
 	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
 	git(t, work, "restore", "tracked")
+	git(t, work, "config", "status.showUntrackedFiles", "no")
+	put(t, work+"/unfinished.go", "unfinished")
+	_, stderr = cli(t, "", 1, "collect", "demo")
+	contains(t, stderr, "Commit or clean")
+	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
+	if err := os.Remove(work + "/unfinished.go"); err != nil {
+		t.Fatal(err)
+	}
 	ref := "refs/hbox/demo/" + tip
 	for range 2 {
 		out, _ := cli(t, "", 0, "collect", "demo")
@@ -121,16 +136,51 @@ func TestInvalidProject(t *testing.T) {
 	excludes(t, read(t, "calls"), "sandbox exec")
 }
 
+func TestSpawnChecksDestination(t *testing.T) {
+	setup(t)
+	git(t, ".", "init", "-q")
+	git(t, ".", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base", "--allow-empty")
+	base := git(t, ".", "rev-parse", "HEAD")
+	tool(t, "openshell", `case "$2" in
+ create) ;;
+ get) echo "$BOX";;
+ *) exit 99;;
+esac`)
+	for _, tc := range []struct{ name, id, base string }{
+		{"missing ID", "", base},
+		{"missing base", "one", ""},
+		{"different base", "one", strings.Repeat("a", 40)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			put(t, "calls", "")
+			t.Setenv("BOX", `{"id":"`+tc.id+`","labels":{"managed-by":"hbox","hbox-base":"`+tc.base+`"}}`)
+			_, stderr := cli(t, "", 1, "spawn", "demo")
+			contains(t, read(t, "calls"), "sandbox get")
+			excludes(t, read(t, "calls"), "sandbox upload", "sandbox exec")
+			contains(t, stderr, "demo")
+		})
+	}
+}
+
 func TestInterruptedTransfer(t *testing.T) {
-	for _, stage := range []string{"inspect", "upload", "exec"} {
-		t.Run(stage, func(t *testing.T) {
+	for _, tc := range []struct {
+		stage, signal string
+		code          int
+	}{
+		{"inspect", "INT", 130},
+		{"upload", "INT", 130},
+		{"exec", "INT", 130},
+		{"upload", "TERM", 143},
+	} {
+		t.Run(tc.stage+"/"+tc.signal, func(t *testing.T) {
 			setup(t)
 			tmp := t.TempDir()
 			t.Setenv("TMPDIR", tmp)
 			git(t, ".", "init", "-q", "-b", "main")
 			git(t, ".", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base", "--allow-empty")
 			t.Setenv("BASE", git(t, ".", "rev-parse", "HEAD"))
-			t.Setenv("STAGE", stage)
+			t.Setenv("STAGE", tc.stage)
+			t.Setenv("SIGNAL", tc.signal)
 			// Interrupt just hbox so the launcher must stop and reap the child.
 			const interrupt = `
 echo "$$" > child
@@ -140,7 +190,7 @@ if [[ "$STAGE" == exec ]]; then
 else
     trap 'echo SIGINT > interrupted; exit 130' INT
 fi
-kill -INT "$PPID"
+kill -"$SIGNAL" "$PPID"
 # Short reads let Bash handle traps before WaitDelay without spawning a sleeper.
 for _ in {1..80}; do read -r -t 0.1 <>gate || :; done
 echo done > finished`
@@ -152,14 +202,14 @@ case "$2" in
 esac
 [[ "$2" == "$STAGE" ]]
 `+interrupt)
-			if stage == "inspect" {
+			if tc.stage == "inspect" {
 				tool(t, "skopeo", interrupt)
 			}
 			action := "spawn"
-			if stage == "exec" {
+			if tc.stage == "exec" {
 				action = "collect"
 			}
-			_, stderr := cli(t, "", 130, action, "demo")
+			_, stderr := cli(t, "", tc.code, action, "demo")
 			excludes(t, stderr, "port-forward")
 			files, err := os.ReadDir(tmp)
 			if err != nil {
@@ -170,7 +220,7 @@ esac
 			}
 			absent(t, "/proc/"+strings.TrimSpace(read(t, "child")))
 			absent(t, "finished")
-			if stage != "exec" {
+			if tc.stage != "exec" {
 				check(t, read(t, "interrupted"), "SIGINT\n")
 			}
 		})

@@ -64,9 +64,9 @@ type terminal struct {
 	}
 }
 
-func terminals(name string) (map[string]terminal, error) {
+func terminals(ctx context.Context, name string) (map[string]terminal, error) {
 	var live struct{ Terminals []terminal }
-	if err := data(remote(context.Background(), name, "hc", "ls", "--json"), &live); err != nil {
+	if err := data(remote(ctx, name, "hc", "ls", "--json"), &live); err != nil {
 		return nil, err
 	}
 	if live.Terminals == nil {
@@ -99,7 +99,7 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 	if err := machine(name, false); err != nil {
 		return err
 	}
-	live, err := terminals(name)
+	live, err := terminals(context.Background(), name)
 	if err != nil {
 		return err
 	}

@@ -54,6 +54,9 @@ func TestDeviceRoundTrip(t *testing.T) {
 	check(t, got.SSH[1].Label, "hbox-demo")
 	check(t, got.SSH[1].Target, "hbox-demo."+key+".invalid")
 	contains(t, read(t, entry), "ProxyCommand env -u OPENSHELL_GATEWAY_ENDPOINT /usr/bin/openshell", "ForwardAgent no", "PubkeyAuthentication no", "StrictHostKeyChecking yes", "IdentityAgent none", "IdentityFile none", "ForwardX11 no")
+	if strings.Count("\n"+read(t, config), "\nInclude config.d/hbox-openshell-demo\n") != 1 {
+		t.Fatal("expected one active hbox SSH include")
+	}
 	info, err := os.Stat(entry)
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("%v: %v", info, err)
