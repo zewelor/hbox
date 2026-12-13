@@ -1,0 +1,243 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+func gui(dst any, args ...string) error {
+	cmd := command("sheprd", append(args, "--json")...)
+	// Stale caller IDs can override the explicitly selected window.
+	for _, env := range os.Environ() {
+		key, _, _ := strings.Cut(env, "=")
+		switch key {
+		case "HC_TERMINAL_ID", "HERDR_WORKSPACE_ID", "HERDR_TAB_ID", "HERDR_PANE_ID":
+			continue
+		}
+		cmd.Env = append(cmd.Env, env)
+	}
+	if dst == nil {
+		dst = new(any)
+	}
+	return data(cmd, dst)
+}
+
+// Sheprd returns both strings and integer IDs. Passing integers through
+// float64 can round them or turn the window argument into scientific notation.
+type identifier string
+
+func (id *identifier) UnmarshalJSON(raw []byte) error {
+	if raw[0] == '"' {
+		return json.Unmarshal(raw, (*string)(id))
+	}
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err != nil {
+		return err
+	}
+	*id = identifier(number)
+	return nil
+}
+
+type window identifier
+
+func windowArgs() (window, error) {
+	var windows []struct {
+		Active bool
+		ID     identifier
+	}
+	if err := gui(&windows, "window", "list"); err != nil {
+		return "", err
+	}
+	for _, w := range windows {
+		if w.ID != "" && (w.Active || len(windows) == 1) {
+			return window(w.ID), nil
+		}
+	}
+	return "", errors.New("focus a Sheprd window and retry")
+}
+
+func (w window) call(dst any, args ...string) error {
+	return gui(dst, append(args, "--window", string(w))...)
+}
+
+// Sheprd discovers catalog changes and terminal tabs asynchronously.
+func waitFor(message string, ready func() (bool, error)) error {
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if ok, err := ready(); ok || err != nil {
+			return err
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return errors.New(message)
+}
+
+type tab struct {
+	ID, Workspace        identifier
+	Host, Kind, Location string
+}
+
+func (w window) tabs(host string) ([]tab, error) {
+	var tabs []tab
+	if err := w.call(&tabs, "tab", "list"); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(tabs, func(t tab) bool { return t.Host != host || t.Kind != "core_terminal" }), nil
+}
+
+func (t terminal) attached() bool {
+	if t.Foreground == nil {
+		return false
+	}
+	args := t.Foreground.Argv
+	return len(args) == 3 && filepath.Base(args[0]) == "hc" && args[1] == "attach" && args[2] == "codex"
+}
+
+func info(address string) (terminal, error) {
+	var term terminal
+	err := data(command("herdr-core", "get", address), &term)
+	return term, err
+}
+
+func openDevice(name, uid string) error {
+	w, err := windowArgs()
+	if err != nil {
+		return err
+	}
+	if err := connect(name, true); err != nil {
+		return err
+	}
+	host, err := device(name, uid, false)
+	if err != nil {
+		return err
+	}
+	alias := "hbox-" + name
+	err = waitFor(fmt.Sprintf("%s is offline. Check SSH and retry hbox attach %s.", alias, name), func() (bool, error) {
+		var hosts []struct{ ID, Status string }
+		if err := w.call(&hosts, "host", "list"); err != nil {
+			return false, err
+		}
+		for _, h := range hosts {
+			if h.ID == host && h.Status == "online" {
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := w.call(nil, "host", "select", host); err != nil {
+		return err
+	}
+	tabs, err := w.tabs(host)
+	if err != nil {
+		return err
+	}
+	for _, t := range tabs {
+		term, err := info(alias + "/" + t.Location)
+		if err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				return err
+			}
+			current, listErr := w.tabs(host)
+			if listErr != nil {
+				return listErr
+			}
+			if slices.ContainsFunc(current, func(other tab) bool { return t.ID == other.ID }) {
+				return err
+			}
+			continue
+		}
+		if term.attached() {
+			return w.call(nil, "tab", "focus", string(t.ID))
+		}
+	}
+	return w.createSpace(name, host, alias)
+}
+
+func (w window) createSpace(name, host, alias string) error {
+	// Only space create identifies the intended terminal. Other shells may
+	// appear concurrently, so never send text to a guessed tab.
+	var space struct {
+		Host, Pane string
+		Workspace  identifier
+	}
+	if err := w.call(&space, "space", "create", "/sandbox/work", "--backend", "herdr-core", "--label", alias, "--focus"); err != nil {
+		return err
+	}
+	if space.Host != host {
+		return fmt.Errorf("the active Sheprd host changed. Retry hbox attach %s", name)
+	}
+	first := space.Pane[strings.LastIndex(space.Pane, ":")+1:]
+	if first == "" || space.Workspace == "" {
+		return errors.New("missing Sheprd workspace or pane")
+	}
+	inSpace := func() ([]tab, error) {
+		tabs, err := w.tabs(host)
+		return slices.DeleteFunc(tabs, func(t tab) bool { return t.Workspace != space.Workspace }), err
+	}
+	var id string
+	err := waitFor("No new terminal on "+alias+".", func() (bool, error) {
+		tabs, err := inSpace()
+		if err != nil {
+			return false, err
+		}
+		for _, t := range tabs {
+			if t.Location == first && t.ID != "" {
+				id = string(t.ID)
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := w.call(nil, "tab", "focus", id); err != nil {
+		return err
+	}
+	if err := w.call(nil, "run", "new_core_terminal"); err != nil {
+		return err
+	}
+	err = waitFor("No Bash tab opened on "+alias+".", func() (bool, error) {
+		tabs, err := inSpace()
+		return len(tabs) >= 2, err
+	})
+	if err != nil {
+		return err
+	}
+	address := alias + "/" + first
+	term, err := info(address)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(term.Argv, []string{"/bin/bash"}) || term.State != "live" || term.Name != "" ||
+		(term.Foreground != nil && (term.PID <= 0 || term.Foreground.PID != term.PID)) {
+		return fmt.Errorf("expected a fresh remote Bash on %s", alias)
+	}
+	if _, err := output(command("herdr-core", "send", address, "hc attach codex")); err != nil {
+		return err
+	}
+	err = waitFor("Could not confirm Codex attachment. Check hbox status "+name+".", func() (bool, error) {
+		term, err := info(address)
+		if err != nil || !term.attached() {
+			return false, err
+		}
+		live, err := terminals(name)
+		_, ok := live["codex"]
+		return ok, err
+	})
+	if err != nil {
+		return err
+	}
+	return w.call(nil, "tab", "focus", id)
+}

@@ -1,0 +1,8 @@
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only: [/usr, /lib, /etc, /opt, /proc, /dev/urandom]
+  read_write: [/sandbox, /tmp, /dev/null, /dev/pts]
+landlock:
+  compatibility: hard_requirement
+network_policies: {}

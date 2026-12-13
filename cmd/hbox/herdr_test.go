@@ -1,0 +1,199 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"syscall"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestMachine(t *testing.T) {
+	setup(t)
+	const old = "openshell sandbox exec -g pilot --workspace default -n demo --no-tty --no-login-shell -- /bin/sh -c"
+	const via = "env -u OPENSHELL_GATEWAY_ENDPOINT " + old
+	tool(t, "herdr-core", `if [[ "$*" == "machine ls" ]]; then
+ printf '{"machines":[{"name":"hbox-demo","temporary":true,"via":true,"target":"%s"}]}' "$TARGET"
+ fi`)
+	for _, target := range []string{old, via, strings.Replace(old, "pilot", "other", 1)} {
+		t.Setenv("TARGET", target)
+		put(t, "calls", "")
+		err := machine("demo", false)
+		calls := read(t, "calls")
+		if target == old {
+			if err != nil {
+				t.Fatal(err)
+			}
+			contains(t, calls, "machine rm hbox-demo\nherdr-core machine add --temp --name hbox-demo --via "+via)
+		} else {
+			check(t, calls, "herdr-core machine ls\n")
+			if (err == nil) != (target == via) {
+				t.Fatalf("%s: %v", target, err)
+			}
+		}
+	}
+}
+
+func TestShellExec(t *testing.T) {
+	setup(t)
+	tool(t, "openshell", `case "$*" in
+ *"sandbox get"*) echo "$BOX";;
+ *"mkdir -p /sandbox/work"*) ;;
+ *"hc ls"*) echo '{"terminals":[]}';;
+ *) exit 99;;
+esac`)
+	tool(t, "herdr-core", `case "$*" in
+ "machine ls") echo '{"machines":[]}';;
+ "machine add"*|run*) ;;
+ "attach hbox-demo/shell") flock -n "$HOME" true; echo attached; exit 23;;
+ *) exit 97;;
+esac`)
+	out, _ := cli(t, "", 23, "shell", "demo")
+	check(t, out, "attached\n")
+	calls := read(t, "calls")
+	contains(t, calls, "--via env -u OPENSHELL_GATEWAY_ENDPOINT openshell sandbox exec -g pilot", "--name shell -- bash -i")
+	excludes(t, calls, "CODEX_AUTH_ACCESS_TOKEN", "sheprd", "--name codex")
+}
+
+func TestOperationLock(t *testing.T) {
+	home := setup(t)
+	dir, err := os.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := dir.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr := cli(t, "demo\n", 1, "destroy", "demo")
+	contains(t, stderr, "in progress")
+	check(t, read(t, "calls"), "")
+	t.Setenv("BOX", strings.Replace(managedBox, "Ready", "Starting", 1))
+	out, _ := cli(t, "", 0, "status", "demo")
+	check(t, out, "demo Starting\n")
+}
+
+func setupGUI(t *testing.T) {
+	setup(t)
+	t.Setenv("HOST", "ssh:"+key)
+	t.Setenv("BOX", strings.Replace(managedBox, "one", uid, 1))
+	t.Setenv("HC_TERMINAL_ID", "stale")
+	t.Setenv("HERDR_PANE_ID", "stale")
+	t.Setenv("MODE", "new")
+	t.Setenv("BASH_INFO", `{"argv":["/bin/bash"],"state":"live","pid":5}`)
+	tool(t, "openshell", `case "$*" in
+ *"sandbox get"*) echo "$BOX";;
+ *"ssh-config"*) `+sshConfig+`;;
+ *"hc ls"*)
+    if [[ "$MODE" == new && ! -f sent ]]; then echo '{"terminals":[]}'
+    else echo '{"terminals":[{"name":"codex"},{"name":"shell"}]}'; fi;;
+ *CODEX_AUTH_ACCESS_TOKEN*) ;;
+ *) exit 99;;
+esac`)
+	tool(t, "herdr-core", `case "$*" in
+ "machine ls") echo '{"machines":[]}';;
+ "machine add"*|run*) ;;
+ "get hbox-demo/t1") touch queried; exit 9;;
+ "get hbox-demo/t2") echo '{"foreground":{"argv":["/usr/bin/hc","attach","codex"]}}';;
+ "get hbox-demo/t3")
+    if [[ ! -f sent ]]; then echo "$BASH_INFO"
+    elif [[ "$MODE" == unconfirmed ]]; then
+      if [[ -f queried ]]; then exit 8; fi
+      touch queried; echo '{"argv":["/bin/bash"],"state":"live","pid":5}'
+    else echo '{"foreground":{"argv":["hc","attach","codex"]}}'; fi;;
+ "send hbox-demo/t3 hc attach codex") touch sent;;
+ *) exit 97;;
+esac`)
+	tool(t, "sheprd", `
+[[ -z "${HC_TERMINAL_ID+x}${HERDR_PANE_ID+x}" ]]
+[[ "$*" == "window list --json" || "$*" == *" --window 1000000 --json" ]]
+tab() { printf '{"host":"%s","kind":"core_terminal","location":"t%s","workspace":"%s","id":%s}' "$HOST" "$1" "$2" "900719925474099$1"; }
+case "$1 $2" in
+ "window list") echo '[{"active":false,"id":2},{"active":true,"id":1000000}]';;
+ "host list") printf '[{"id":"%s","status":"online"}]' "$HOST";;
+ "host select") [[ "$3" == "$HOST" ]]; echo null;;
+ "tab list")
+   echo '['
+   if [[ "$MODE" == disappears || "$MODE" == stays ]]; then
+     if [[ ! -f queried || "$MODE" == stays ]]; then tab 1 other; echo ,; fi
+     tab 2 other
+   elif [[ -f space ]]; then
+     tab 2 other; echo ,; tab 3 mine
+     if [[ -f second ]]; then echo ,; tab 4 mine; fi
+   fi
+   echo ']';;
+ "space create") touch space; printf '{"host":"%s","workspace":"mine","pane":"core@36:%s:t3"}' "$HOST" "$HOST";;
+ "run new_core_terminal") touch second; echo null;;
+ "tab focus") echo null;;
+ *) exit 98;;
+esac`)
+}
+
+func TestAttachExisting(t *testing.T) {
+	for _, mode := range []string{"disappears", "stays"} {
+		setupGUI(t)
+		t.Setenv("MODE", mode)
+		if mode == "disappears" {
+			_, stderr := cli(t, "", 0, "attach", "demo")
+			excludes(t, stderr, "new Codex process")
+			contains(t, read(t, "calls"), "sheprd tab focus 9007199254740992 --window 1000000")
+		} else {
+			_, stderr := cli(t, "", 1, "attach", "demo")
+			contains(t, stderr, "herdr-core get failed (9)")
+			excludes(t, read(t, "calls"), "tab focus")
+		}
+		excludes(t, read(t, "calls"), "herdr-core send", "herdr-core run", "space create")
+	}
+}
+
+func TestAttachNew(t *testing.T) {
+	setupGUI(t)
+	_, stderr := cli(t, "", 0, "attach", "demo")
+	contains(t, stderr, "new Codex process")
+	calls := read(t, "calls")
+	contains(t, calls, "--name codex -- env SSL_CERT_FILE=", "codex --no-daemon", "--name shell -- bash -i", "herdr-core send hbox-demo/t3 hc attach codex")
+	if strings.Count(calls, "herdr-core send") != 1 || !strings.HasSuffix(calls, "sheprd tab focus 9007199254740993 --window 1000000 --json\n") {
+		t.Fatal(calls)
+	}
+}
+
+func TestAttachBusy(t *testing.T) {
+	for _, info := range []string{
+		`{"argv":["/bin/bash"],"state":"live","pid":5,"foreground":{"pid":6}}`,
+		`{"argv":["/bin/bash"],"state":"live","foreground":{"argv":["vim","draft.txt"]}}`,
+	} {
+		setupGUI(t)
+		t.Setenv("BASH_INFO", info)
+		_, stderr := cli(t, "", 1, "attach", "demo")
+		contains(t, stderr, "fresh remote Bash")
+		excludes(t, read(t, "calls"), "herdr-core send")
+	}
+}
+
+func TestAttachUnconfirmed(t *testing.T) {
+	setupGUI(t)
+	t.Setenv("MODE", "unconfirmed")
+	_, stderr := cli(t, "", 1, "attach", "demo")
+	contains(t, stderr, "herdr-core get failed (8)")
+	if strings.Count(read(t, "calls"), "herdr-core send") != 1 {
+		t.Fatal("expected one send")
+	}
+}
+
+func TestAttachmentTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bash := terminal{Argv: []string{"/bin/bash"}, State: "live", PID: 5}
+		start := time.Now()
+		err := waitFor("Codex attachment timed out", func() (bool, error) {
+			return bash.attached(), nil
+		})
+		if err == nil || err.Error() != "Codex attachment timed out" || time.Since(start) < 20*time.Second {
+			t.Fatalf("unattached Bash after %s: %v", time.Since(start), err)
+		}
+	})
+}
