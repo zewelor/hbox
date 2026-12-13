@@ -3,6 +3,7 @@ name: Verify
 on:
   push:
     branches: ['**']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
 
 permissions: {}
@@ -28,3 +29,30 @@ jobs:
         with:
           version: v2.16.0
           skip-cache: true
+
+  release:
+    needs: verify
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Package Linux amd64
+        shell: bash
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/hbox" ./cmd/hbox
+          "$RUNNER_TEMP/hbox" --help
+          tar -czf hbox-linux-amd64.tar.gz -C cmd/hbox prepare-auth.sh.LICENSE -C "$RUNNER_TEMP" hbox
+          sha256sum hbox-linux-amd64.tar.gz > SHA256SUMS
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes hbox-linux-amd64.tar.gz SHA256SUMS

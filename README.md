@@ -53,8 +53,19 @@ Keep personal CLI sessions, production repositories, and existing volumes out of
 
 ### 2. Install the launcher
 
-Build with the Go version in [go.mod](go.mod) or newer. The Linux executable
-embeds the policy and login helper. It runs without a checkout or Go toolchain.
+On Linux x86-64, download `hbox-linux-amd64.tar.gz` and `SHA256SUMS` from the
+[latest release](https://github.com/zewelor/hbox/releases/latest) into an empty
+directory. The executable embeds the policy and login helper.
+
+```sh
+sha256sum -c SHA256SUMS &&
+  tar -xzf hbox-linux-amd64.tar.gz &&
+  ./hbox --help
+```
+
+For a first installation, run `install -D -m 755 hbox ~/bin/hbox`.
+
+Alternatively, build with the Go version in [go.mod](go.mod) or newer.
 For a first installation with `~/bin` on your `PATH`, run from a clean checkout:
 
 ```sh
@@ -85,13 +96,18 @@ completion contacts the gateway.
 
 ### 3. Update or roll back
 
-From a clean checkout of the desired revision, build and test before replacing
-the executable. Keep one previous installation, including any symlink:
+After verifying and extracting the release, run `install -m 755 hbox ~/bin/hbox.new`.
+If building from source, run this instead from a clean checkout of the desired revision:
 
 ```sh
-go test ./... &&
-  go build -o ~/bin/hbox.new ./cmd/hbox &&
-  ~/bin/hbox.new --help &&
+go test ./... && go build -o ~/bin/hbox.new ./cmd/hbox
+```
+
+Once that succeeds, check the new executable and keep the previous installation,
+including any symlink:
+
+```sh
+~/bin/hbox.new --help &&
   cp -aT --remove-destination ~/bin/hbox ~/bin/hbox.previous &&
   mv -T ~/bin/hbox.new ~/bin/hbox
 ```
