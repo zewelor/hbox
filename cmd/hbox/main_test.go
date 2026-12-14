@@ -40,12 +40,24 @@ func read(t *testing.T, path string) string {
 
 func tool(t *testing.T, name, script string) {
 	t.Helper()
+	if name == "openshell" {
+		script = `
+if [[ "$*" == "gateway list -o json" ]]; then
+    test -z "${OPENSHELL_GATEWAY_ENDPOINT+x}${OPENSHELL_GATEWAY+x}${OPENSHELL_GATEWAY_INSECURE+x}"
+    echo "$GATEWAYS"
+    exit 0
+fi
+[[ "$1" == sandbox && "$3" == -g && "$5 $6" == "--workspace default" ]]
+` + script
+	}
 	path := filepath.Join(os.Getenv("HOME"), name)
 	put(t, path, "#!/bin/bash\nset -eu\necho \""+name+" $*\" >> \"$CALLS\"\n"+script)
 	if err := os.Chmod(path, 0700); err != nil {
 		t.Fatal(err)
 	}
 }
+
+const testGateway gateway = "dev-west"
 
 const managedBox = `{"id":"one","phase":"Ready","labels":{"managed-by":"hbox"}}`
 
@@ -60,12 +72,15 @@ func setup(t *testing.T) string {
 	t.Setenv("CALLS", home+"/calls")
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("OPENSHELL_GATEWAY", "other")
 	t.Setenv("OPENSHELL_GATEWAY_ENDPOINT", "https://other.invalid")
+	t.Setenv("OPENSHELL_GATEWAY_INSECURE", "true")
+	t.Setenv("GATEWAYS", `[{"name":"dev-west","active":true,"endpoint":"https://127.0.0.1:18080","auth":"mtls"}]`)
 	t.Setenv("CODEX_ACCOUNT_ID", "00000000-0000-4000-8000-000000000000")
 	t.Setenv("BOX", managedBox)
 	put(t, "calls", "")
 	tool(t, "openshell", `
-test -z "${OPENSHELL_GATEWAY_ENDPOINT+x}"
+test -z "${OPENSHELL_GATEWAY_ENDPOINT+x}${OPENSHELL_GATEWAY+x}${OPENSHELL_GATEWAY_INSECURE+x}"
 case "$2" in
  get) echo "$BOX";;
  list) echo demo;;
@@ -74,7 +89,8 @@ case "$2" in
 esac`)
 	tool(t, "herdr-core", `if [[ "$*" == "machine ls" ]]; then echo '{"machines":[]}'; else exit 97; fi`)
 	tool(t, "sheprd", `echo '[{"active":true,"id":1}]'`)
-	tool(t, "skopeo", "echo sha256:"+strings.Repeat("a", 64))
+	tool(t, "skopeo", `[[ "$*" == "inspect --no-tags --format {{.Name}}@{{.Digest}} docker://ghcr.io/zewelor/codex:latest" ]]
+echo ghcr.io/zewelor/codex@sha256:`+strings.Repeat("a", 64))
 	return home
 }
 
@@ -124,22 +140,86 @@ func excludes(t *testing.T, got string, unexpected ...string) {
 
 func TestArguments(t *testing.T) {
 	setup(t)
-	for _, name := range []string{"--all", "a;id", "../demo", "$(id)", "two words", "A", "a-", "", strings.Repeat("a", 28)} {
+	for _, name := range []string{"--all", "a;id", "../demo", "$(id)", "two words", "A", "a-", "", strings.Repeat("a", 20)} {
 		cli(t, "", 2, "destroy", name)
 	}
 	cli(t, "", 2, "attach")
+	cli(t, "", 2, "--task", "first", "-m", "again")
+	cli(t, "", 2, "spawn", "-m", "first", "--task=again")
+	cli(t, "", 2, "--detach")
+	cli(t, "", 2, "--detach", "-m=-")
+	cli(t, "", 2, "--size", "XXL")
+	cli(t, "", 2, "--image", "--task", "text")
+	cli(t, "", 2, "--empty")
+	cli(t, "", 2, "-m")
+	cli(t, "", 2, "-m", " ")
+	cli(t, "", 2, "-m", "first", "-m", "second")
+	cli(t, "", 2, "spawn", "demo", "-m")
+	cli(t, "", 2, "attach", "demo", "-m", "task")
 	cli(t, "", 2, "spawn", "--names")
+	cli(t, "", 2, "spawn", "demo", "--size", "XXL")
+	cli(t, "", 2, "spawn", "demo", "--size", "S", "--size", "L")
+	cli(t, "", 2, "spawn", "demo", "--image")
+	cli(t, "", 2, "spawn", "demo", "--image", "--empty")
+	cli(t, "", 2, "attach", "demo", "--image", "example.org/codex")
+	cli(t, "", 2, "spawn", "demo", "--task", " \n")
+	cli(t, "", 2, "spawn", "demo", "--task", "one", "--task", "two")
+	cli(t, "", 2, "spawn", "demo", "--detach")
+	cli(t, "", 2, "spawn", "demo", "--detach", "--task=-")
+	cli(t, "", 2, "attach", "demo", "--task", "one")
+	cli(t, "", 2, "attach", "demo", "--detach")
 	cli(t, "", 2, "list", "demo")
-	out, _ := cli(t, "", 0, "spawn", "--help")
-	contains(t, out, "--empty")
+	out, _ := cli(t, "", 0, "--help")
+	contains(t, out, "exactly one", "mTLS", "openshell gateway select", "-m", "--task", "--detach", "--image", "--size")
+	out, _ = cli(t, "", 0, "spawn", "--help")
+	contains(t, out, "--empty", "-m", "--task", "--detach", "--image", "--size")
+	for _, action := range []string{"collect", "destroy"} {
+		out, _ = cli(t, "", 0, action, "--help")
+		contains(t, out, "[name]", "worktree")
+	}
 	check(t, read(t, "calls"), "")
+}
+
+func TestNameLimit(t *testing.T) {
+	setup(t)
+	name := strings.Repeat("a", 19)
+	cli(t, "", 2, "spawn", "--empty", name+"b")
+	check(t, read(t, "calls"), "")
+	cli(t, "", 1, "spawn", "--empty", name)
+	contains(t, read(t, "calls"), "--name "+name+" ")
 }
 
 func TestList(t *testing.T) {
 	setup(t)
+	t.Setenv("GATEWAYS", `[{"name":"lab_2.eu","active":true,"endpoint":"https://lab.invalid","auth":"mtls"}]`)
 	out, _ := cli(t, "", 0, "list", "--names")
 	check(t, out, "demo\n")
-	check(t, read(t, "calls"), "openshell sandbox list -g pilot --workspace default --selector managed-by=hbox --names\n")
+	check(t, read(t, "calls"), "openshell gateway list -o json\n"+
+		"openshell sandbox list -g lab_2.eu --workspace default --selector managed-by=hbox --names\n")
+}
+
+func TestInvalidGateway(t *testing.T) {
+	for _, tc := range []struct{ name, gateways, want string }{
+		{"none", `[]`, "exactly one"},
+		{"inactive", `[{"name":"lab","active":false}]`, "gateway select"},
+		{"two profiles", `[{"name":"one","active":true,"endpoint":"https://lab.invalid","auth":"mtls"},
+			{"name":"two","active":false,"endpoint":"https://lab.invalid","auth":"mtls"}]`, "exactly one"},
+		{"missing name", `[{"active":true}]`, "gateway name"},
+		{"flag", `[{"name":"--help","active":true}]`, "gateway name"},
+		{"shell", `[{"name":"lab;id","active":true}]`, "gateway name"},
+		{"wrong type", `[{"name":"lab","active":"false"}]`, "openshell gateway"},
+		{"plaintext", `[{"name":"lab","active":true,"endpoint":"http://localhost","auth":"plaintext"}]`, "mTLS"},
+		{"missing auth", `[{"name":"lab","active":true,"endpoint":"https://lab.invalid"}]`, "mTLS"},
+		{"HTTP", `[{"name":"lab","active":true,"endpoint":"http://lab.invalid","auth":"mtls"}]`, "HTTPS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setup(t)
+			t.Setenv("GATEWAYS", tc.gateways)
+			_, stderr := cli(t, "", 1, "spawn", "--empty", "demo")
+			check(t, read(t, "calls"), "openshell gateway list -o json\n")
+			contains(t, stderr, tc.want)
+		})
+	}
 }
 
 func TestOptionPrefixes(t *testing.T) {
@@ -154,12 +234,15 @@ func TestStatus(t *testing.T) {
 	setup(t)
 	tool(t, "openshell", `case "$*" in
  *"sandbox get"*) echo "$BOX";;
- *"hc ls"*) echo "$LIVE";;
+ *"hc ls --json --all") echo "$LIVE";;
  *) exit 99;;
 esac`)
 	for _, tc := range []struct{ live, want string }{
-		{`{"terminals":[{"name":"codex","status":"done","state":"live"},{"name":"shell","state":"live"},{"address":"t3","agent":"codex","state":"live"}]}`, "codex done\nshell live"},
+		{`{"terminals":[{"name":"codex","status":"done","state":"live"},{"name":"shell","status":null,"state":"live"},{"address":"t3","agent":"codex","state":"live"}]}`, "codex done\nshell live"},
 		{`{"terminals":[{"name":"shell","status":"","state":"live"}]}`, "codex missing\nshell live"},
+		{`{"terminals":[{"name":"codex","state":"finished","exit_code":0}]}`, "codex finished (exit 0)\nshell missing"},
+		{`{"terminals":[{"name":"codex","state":"finished","exit_code":9,"status":"done"}]}`, "codex finished (exit 9)\nshell missing"},
+		{`{"terminals":[{"name":"codex","state":"live"},{"name":"codex","state":"finished","exit_code":0}]}`, "codex live\nshell missing"},
 	} {
 		t.Setenv("LIVE", tc.live)
 		out, _ := cli(t, "", 0, "status", "demo")
@@ -181,7 +264,7 @@ func TestProcessErrors(t *testing.T) {
 	setup(t)
 	tool(t, "openshell", "echo 'connect error: transport error' >&2; exit 7")
 	_, stderr := cli(t, "", 1, "list")
-	contains(t, stderr, "transport error", "port-forward", "openshell status -g pilot", "openshell sandbox failed (7)")
+	contains(t, stderr, "transport error", "port-forward", "openshell status", "openshell sandbox failed (7)")
 	tool(t, "openshell", "echo invalid")
 	_, stderr = cli(t, "", 1, "status", "demo")
 	contains(t, stderr, "openshell")
@@ -195,7 +278,43 @@ func TestFailedCreate(t *testing.T) {
 	cli(t, "", 1, "spawn", "demo", "--empty")
 	calls := read(t, "calls")
 	contains(t, calls, "docker://ghcr.io/zewelor/codex:latest", "--from ghcr.io/zewelor/codex@sha256:"+strings.Repeat("a", 64), "sandbox create", "--env-from CODEX_ACCOUNT_ID")
+	contains(t, calls, "--cpu 500m --memory 512Mi")
 	excludes(t, calls, "sandbox exec", "machine add", "upload", os.Getenv("CODEX_ACCOUNT_ID"))
+}
+
+func TestSpawnSize(t *testing.T) {
+	for _, tc := range []struct{ size, limits string }{
+		{"s", "--cpu 500m --memory 512Mi"},
+		{"M", "--cpu 1 --memory 2Gi"},
+		{"L", "--cpu 2 --memory 4Gi"},
+		{"xl", "--cpu 4 --memory 8Gi"},
+	} {
+		t.Run(tc.size, func(t *testing.T) {
+			setup(t)
+			cli(t, "", 1, "spawn", "--size", tc.size, "demo", "--empty")
+			contains(t, read(t, "calls"), "sandbox create", tc.limits)
+		})
+	}
+}
+
+func TestSpawnImage(t *testing.T) {
+	setup(t)
+	const image = "registry.example.org:5000/team/codex"
+	pinned := image + "@sha256:" + strings.Repeat("b", 64)
+	t.Setenv("PINNED", pinned)
+	tool(t, "skopeo", `[[ "$*" == "inspect --no-tags --format {{.Name}}@{{.Digest}} docker://$REF" ]]
+echo "$PINNED"`)
+	for _, ref := range []string{image + ":dev", pinned} {
+		t.Setenv("REF", ref)
+		put(t, "calls", "")
+		cli(t, "", 1, "spawn", "demo", "--empty", "--image", ref)
+		contains(t, read(t, "calls"), "--from "+pinned+" --cpu")
+	}
+	tool(t, "skopeo", "exit 4")
+	put(t, "calls", "")
+	_, stderr := cli(t, "", 1, "spawn", "demo", "--empty", "--image", image)
+	contains(t, stderr, "skopeo inspect failed (4)")
+	excludes(t, read(t, "calls"), "sandbox create")
 }
 
 func TestDestroy(t *testing.T) {
@@ -216,7 +335,7 @@ func TestDestroy(t *testing.T) {
 			}
 			cli(t, tc.answer, 0, "destroy", "demo")
 			calls := read(t, "calls")
-			if strings.Count(calls, "sandbox get") != 3 || !strings.HasSuffix(calls, "openshell sandbox delete -g pilot --workspace default demo\n") {
+			if strings.Count(calls, "sandbox get") != 3 || !strings.HasSuffix(calls, "openshell sandbox delete -g dev-west --workspace default demo\n") {
 				t.Fatal(calls)
 			}
 		})

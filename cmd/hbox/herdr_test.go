@@ -11,8 +11,9 @@ import (
 	"time"
 )
 
-const oldTarget = "openshell sandbox exec -g pilot --workspace default -n demo --no-tty --no-login-shell -- /bin/sh -c"
-const viaTarget = "env -u OPENSHELL_GATEWAY_ENDPOINT " + oldTarget
+const oldTarget = "openshell sandbox exec -g dev-west --workspace default -n demo --no-tty --no-login-shell -- /bin/sh -c"
+const previousTarget = "env -u OPENSHELL_GATEWAY_ENDPOINT " + oldTarget
+const viaTarget = "env -u OPENSHELL_GATEWAY -u OPENSHELL_GATEWAY_ENDPOINT -u OPENSHELL_GATEWAY_INSECURE " + oldTarget
 
 func setupMachine(t *testing.T) {
 	t.Helper()
@@ -28,12 +29,12 @@ esac`)
 func TestMachine(t *testing.T) {
 	setup(t)
 	setupMachine(t)
-	for _, target := range []string{oldTarget, viaTarget, strings.Replace(oldTarget, "pilot", "other", 1)} {
+	for _, target := range []string{oldTarget, previousTarget, viaTarget, strings.Replace(viaTarget, "dev-west", "other", 1)} {
 		t.Setenv("TARGET", target)
 		put(t, "calls", "")
-		err := machine("demo", false)
+		err := testGateway.machine("demo", false)
 		calls := read(t, "calls")
-		if target == oldTarget {
+		if target == oldTarget || target == previousTarget {
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,7 +65,7 @@ esac`)
 	out, _ := cli(t, "", 23, "shell", "demo")
 	check(t, out, "attached\n")
 	calls := read(t, "calls")
-	contains(t, calls, "--via env -u OPENSHELL_GATEWAY_ENDPOINT openshell sandbox exec -g pilot", "--name shell -- bash -i")
+	contains(t, calls, "--via "+viaTarget, "--name shell -- bash -i\n")
 	excludes(t, calls, "CODEX_AUTH_ACCESS_TOKEN", "sheprd", "--name codex")
 }
 
@@ -104,22 +105,37 @@ func setupGUI(t *testing.T) {
  *"ssh-config"*) `+sshConfig+`;;
  *"hc ls"*)
     if [[ "$MODE" == new && ! -f sent ]]; then echo '{"terminals":[]}'
+    elif [[ "$MODE" == finished && "$*" == *" --all" ]]; then echo '{"terminals":[{"name":"codex","state":"finished"}]}'
+    elif [[ "$MODE" == finished ]]; then echo '{"terminals":[]}'
+    elif [[ "$MODE" == unnamed ]]; then echo '{"terminals":[{"name":null,"state":"live"}]}'
     else echo '{"terminals":[{"name":"codex"},{"name":"shell"}]}'; fi;;
  *CODEX_AUTH_ACCESS_TOKEN*) ;;
  *) exit 99;;
 esac`)
-	tool(t, "herdr-core", `case "$*" in
+	tool(t, "herdr-core", `
+agent() {
+    printf '{"status":{"app":"codex","kind":"agent","state":"done"},"foreground":{"argv":["%s","attach","%s"]}}' "$1" "$2"
+}
+case "$*" in
  "machine ls") echo '{"machines":[]}';;
- "machine add"*|run*) ;;
+ "machine add"*) ;;
+ run*)
+   if [[ "$*" == *" --name codex -- "* ]]; then
+     while [[ "$1" != codex || "$2" != --no-daemon ]]; do shift; done
+     printf '%s\0' "$@" >> "$HOME/codex.args"
+   fi;;
  "get hbox-demo/t1") touch queried; exit 9;;
- "get hbox-demo/t2") echo '{"foreground":{"argv":["/usr/bin/hc","attach","codex"]}}';;
+ "get hbox-demo/t2") agent /usr/bin/hc codex;;
  "get hbox-demo/t3")
     if [[ ! -f sent ]]; then echo "$BASH_INFO"
     elif [[ "$MODE" == unconfirmed ]]; then
       if [[ -f queried ]]; then exit 8; fi
-      touch queried; echo '{"argv":["/bin/bash"],"state":"live","pid":5}'
-    else echo '{"foreground":{"argv":["hc","attach","codex"]}}'; fi;;
- "send hbox-demo/t3 hc attach codex") touch sent;;
+      touch queried; agent hc shell
+    else agent hc codex; fi;;
+ "send hbox-demo/t3 hc attach codex")
+    # Typing in the focused tab leaves Bash's foreground process unchanged.
+    if [[ -f focused ]]; then echo "would submit: yw$3" >&2; exit 96; fi
+    touch sent;;
  *) exit 97;;
 esac`)
 	tool(t, "sheprd", `
@@ -142,9 +158,14 @@ case "$1 $2" in
      if [[ -f second ]]; then echo ,; tab 4 mine; fi
    fi
    echo ']';;
- "space create") touch space; printf '{"host":"%s","workspace":"mine","pane":"core@36:%s:t3"}' "$HOST" "$HOST";;
- "run new_core_terminal") touch second; echo null;;
- "tab focus") echo null;;
+ "space create")
+    touch space
+    if [[ "$*" != *" --no-focus "* ]]; then touch focused; fi
+    printf '{"host":"%s","workspace":"mine","pane":"core@36:%s:t3"}' "$HOST" "$HOST";;
+ "run new_core_terminal") [[ -f focused ]]; touch second; echo null;;
+ "tab focus")
+    if [[ "$3" == 9007199254740993 ]]; then touch focused; fi
+    echo null;;
  *) exit 98;;
 esac`)
 }
@@ -171,10 +192,44 @@ func TestSpawnKeepsWindow(t *testing.T) {
 	_, stderr := cli(t, "", 0, "spawn", "--empty", "demo")
 	contains(t, stderr, "new Codex process")
 	calls := read(t, "calls")
-	contains(t, calls, "--name codex -- env SSL_CERT_FILE=", "codex --no-daemon", "--name shell -- bash -i", "herdr-core send hbox-demo/t3 hc attach codex")
+	if strings.Count(calls, "openshell gateway list") != 1 {
+		t.Fatal(calls)
+	}
+	contains(t, calls, "--via "+viaTarget, "sandbox ssh-config -g dev-west --workspace default demo")
+	contains(t, read(t, entry), "ssh-proxy --gateway-name dev-west --name demo --workspace default")
+	contains(t, calls, "--name codex -- env SSL_CERT_FILE=", "codex --no-daemon --approve-for-me\n",
+		"--name shell -- bash -i\n", "herdr-core send hbox-demo/t3 hc attach codex", "sheprd run new_core_terminal")
 	if strings.Count(calls, "herdr-core send") != 1 || !strings.HasSuffix(calls, "sheprd tab focus 9007199254740993 --window 1000000 --json\n") {
 		t.Fatal(calls)
 	}
+}
+
+func TestSpawnTask(t *testing.T) {
+	setupGUI(t)
+	task := "--help 'zrób' \"test\" $HOME $(touch unexpected)\nDrugi wiersz."
+	out, stderr := cli(t, "", 0, "spawn", "--empty", "demo", "--task="+task)
+	checkMessage(t, task)
+	absent(t, "unexpected")
+	excludes(t, out+stderr, task)
+	contains(t, read(t, "calls"), "sheprd tab focus")
+	// Refocus the original window before reconnecting.
+	if err := os.Remove("created"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, "calls", "")
+	t.Setenv("MODE", "disappears")
+	cli(t, "", 0, "attach", "demo")
+	excludes(t, read(t, "calls"), "herdr-core run", task)
+}
+
+func TestDetachedTask(t *testing.T) {
+	setupGUI(t)
+	task := "Summarize this empty workspace."
+	out, _ := cli(t, "", 0, "spawn", "--empty", "demo", "--task", task, "--detach")
+	contains(t, out, "hbox status demo")
+	check(t, read(t, "codex.args"), "codex\x00--no-daemon\x00exec\x00--approve-for-me\x00--skip-git-repo-check\x00--\x00"+task+"\x00")
+	excludes(t, read(t, "calls"), "sheprd", "ssh-config", "herdr-core send", "--name shell")
+	absent(t, entry)
 }
 
 func TestAttachBusy(t *testing.T) {
@@ -195,7 +250,9 @@ func TestAttachUnconfirmed(t *testing.T) {
 	t.Setenv("MODE", "unconfirmed")
 	_, stderr := cli(t, "", 1, "attach", "demo")
 	contains(t, stderr, "herdr-core get failed (8)")
-	if strings.Count(read(t, "calls"), "herdr-core send") != 1 {
+	calls := read(t, "calls")
+	excludes(t, calls, "tab focus", "run new_core_terminal")
+	if strings.Count(calls, "herdr-core send") != 1 {
 		t.Fatal("expected one send")
 	}
 }
@@ -235,11 +292,28 @@ func TestExpiredReadinessProbes(t *testing.T) {
 	hostErr := w.call(ctx, nil, "host", "list")
 	_, tabsErr := w.tabs(ctx, host)
 	_, infoErr := info(ctx, "hbox-demo/t2")
-	_, terminalsErr := terminals(ctx, "demo")
+	_, terminalsErr := testGateway.terminals(ctx, "demo")
 	for _, err := range []error{hostErr, tabsErr, infoErr, terminalsErr} {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("expected expired probe, got %v", err)
 		}
 	}
 	check(t, read(t, "calls"), "")
+}
+
+func checkMessage(t *testing.T, task string) {
+	t.Helper()
+	check(t, read(t, os.Getenv("HOME")+"/codex.args"), "codex\x00--no-daemon\x00--approve-for-me\x00--\x00"+task+"\x00")
+}
+
+func TestMessageWithExistingTerminal(t *testing.T) {
+	for _, mode := range []string{"stays", "unnamed", "finished"} {
+		t.Run(mode, func(t *testing.T) {
+			setupGUI(t)
+			t.Setenv("MODE", mode)
+			_, stderr := cli(t, "", 1, "spawn", "-m", "private task", "--empty", "demo")
+			contains(t, stderr, "terminal")
+			excludes(t, read(t, "calls"), "private task", "herdr-core run", "herdr-core send")
+		})
+	}
 }

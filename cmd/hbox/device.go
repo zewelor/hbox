@@ -17,13 +17,15 @@ import (
 )
 
 // UUIDv5 in the URL namespace, in the same compact form as existing profiles.
-func deviceKey(uid string) string {
+func (gw gateway) deviceKey(uid string) string {
 	namespace := [16]byte{0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0, 0xc0, 0x4f, 0xd4, 0x30, 0xc8}
-	sum := sha1.Sum(append(namespace[:], "hbox:pilot:default:"+uid...))
+	sum := sha1.Sum(append(namespace[:], "hbox:"+string(gw)+":default:"+uid...))
 	sum[6] = sum[6]&0x0f | 0x50
 	sum[8] = sum[8]&0x3f | 0x80
 	return hex.EncodeToString(sum[:16])
 }
+
+var errSymlink = errors.New("refusing to edit a symlink")
 
 func readFile(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
@@ -34,7 +36,7 @@ func readFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("refusing to edit a symlink: %s", path)
+		return nil, fmt.Errorf("%w: %s", errSymlink, path)
 	}
 	return os.ReadFile(path)
 }
@@ -132,7 +134,7 @@ func profileChange(path string, before []byte, key, alias, target string, remove
 	return json.MarshalIndent(catalog, "", "  ")
 }
 
-func device(name, uid string, remove bool) (string, error) {
+func (gw gateway) device(name, uid string, remove bool) (string, error) {
 	if uid == "" {
 		return "", errors.New("missing sandbox ID")
 	}
@@ -150,22 +152,27 @@ func device(name, uid string, remove bool) (string, error) {
 		return "", err
 	}
 	alias := "hbox-" + name
-	key := deviceKey(uid)
+	key := gw.deviceKey(uid)
 	target := alias + "." + key + ".invalid"
 	after, err := profileChange(path, before, key, alias, target, remove)
 	if err != nil {
 		return "", err
 	}
 
-	config := filepath.Join(home, ".ssh/config")
 	entry := filepath.Join(home, ".ssh/config.d/hbox-openshell-"+name)
-	include := "Include config.d/" + filepath.Base(entry) + "\n"
-	section := "# hbox " + key + "\n" + include
-	ssh, err := readFile(config)
+	existing, err := readFile(entry)
 	if err != nil {
 		return "", err
 	}
-	existing, err := readFile(entry)
+	config := filepath.Join(home, ".ssh/config")
+	include := "Include config.d/" + filepath.Base(entry) + "\n"
+	section := "# hbox " + key + "\n" + include
+	ssh, err := readFile(config)
+	// Detached sessions need no editable config. A regular file can still
+	// contain our include after both the profile and entry were removed.
+	if errors.Is(err, errSymlink) && remove && existing == nil && bytes.Equal(before, after) {
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -177,7 +184,7 @@ func device(name, uid string, remove bool) (string, error) {
 	header := func(body string) string { return fmt.Sprintf("# hbox %s %x", uid, sha256.Sum256([]byte(body))) }
 	if existing != nil {
 		first, body, ok := strings.Cut(string(existing), "\n")
-		if !ok || first != header(body) {
+		if !ok || first != header(body) || !strings.HasPrefix(body, "Host "+target+"\n") {
 			return "", fmt.Errorf("unmanaged or edited SSH entry: %s", entry)
 		}
 	}
@@ -200,7 +207,7 @@ func device(name, uid string, remove bool) (string, error) {
 		return "", os.Remove(entry)
 	}
 
-	block, err := output(sandbox(context.Background(), "ssh-config", name))
+	block, err := output(gw.sandbox(context.Background(), "ssh-config", name))
 	if err != nil {
 		return "", err
 	}
@@ -208,7 +215,7 @@ func device(name, uid string, remove bool) (string, error) {
 	if host != "Host openshell-"+name+".default" {
 		return "", errors.New("unexpected OpenShell SSH alias")
 	}
-	options = strings.Replace(options, "ProxyCommand ", "ProxyCommand "+pilotEnv, 1)
+	options = strings.Replace(options, "ProxyCommand ", "ProxyCommand "+proxyEnv, 1)
 	body := "Host " + target + `
     BatchMode yes
     PubkeyAuthentication no

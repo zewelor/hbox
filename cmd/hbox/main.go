@@ -1,4 +1,4 @@
-// Command hbox manages isolated Codex sessions on the OpenShell pilot.
+// Command hbox manages isolated Codex sessions on the active OpenShell gateway.
 package main
 
 import (
@@ -16,31 +16,55 @@ import (
 	"syscall"
 )
 
-const usage = `usage: hbox [-h] {list,spawn,collect,attach,shell,status,destroy} ...
+const newSessionHelp = `New session options for hbox and hbox spawn:
+  -m, --task TEXT  Give Codex an initial prompt. Use --task=TEXT for a leading dash.
+  --detach         Run the task once with codex exec without opening Sheprd.
+  --size SIZE      S (0.5 CPU, 512 MiB, default), M (1 CPU, 2 GiB), L (2 CPU, 4 GiB), XL (4 CPU, 8 GiB).
+  --image REF      Use a compatible registry image by tag or digest (default: ` + defaultImage + `).`
 
-Manage isolated Codex sessions on the OpenShell pilot.
+const usage = `usage: hbox [options] | hbox COMMAND [options]
 
-  list [--names]         List managed sandboxes
-  spawn [--empty] [name] Send HEAD and its history, then open Codex and Bash in Sheprd
-  collect name           Import committed sandbox work for local review
-  attach name            Select the Sheprd device
-  shell name             Attach to persistent Bash
-  status name            Show sandbox and terminal state
-  destroy name           Remove device, sandbox and disk
+In a local Git worktree, run hbox to send HEAD and open Codex in Sheprd.
+Run hbox again without options to reconnect without uploading. Only committed
+history is sent, including deleted files. Staged, unstaged and untracked changes stay local.
 
-Requires a connected pilot gateway and Sheprd. Switch devices to detach.
+` + newSessionHelp + `
+
+  list [--names]                     List managed sandboxes
+  spawn [options] [repo] [name]      Start a new local or remote project
+  spawn [options] --empty [name]     Skip project transfer
+  collect [name] [--into dir]        Import commits here or into a new directory
+  attach name                        Select the Sheprd device
+  shell name                         Attach to persistent Bash
+  status name                        Show sandbox and terminal state
+  destroy [name]                     Confirm by name to delete sandbox, device and disk
+
+Omit the name for collect or destroy when this worktree has one session.
+Requires exactly one registered OpenShell gateway with HTTPS and mTLS.
+Activate it with openshell gateway select NAME. hbox ignores gateway overrides.
+Switch devices in Sheprd to detach.
 Use hbox attach NAME to return. The GUI opens its own Bash in /sandbox/work.
 Detach from the separate persistent hbox shell with Ctrl+backslash.
 Avoid editing SSH config or Sheprd devices during spawn, attach and destroy.`
 
-var validName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,25}[a-z0-9])?$`)
+// OpenShell 0.1.12 with the default workspace.
+const maxNameLen = 19
+
+var namePattern = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
+
+func validName(name string) bool {
+	return len(name) <= maxNameLen && namePattern.MatchString(name)
+}
 
 var errTerminated = errors.New("terminated")
 
 func main() {
-	if err := os.Unsetenv("OPENSHELL_GATEWAY_ENDPOINT"); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	// OPENSHELL_GATEWAY also changes which profile gateway list marks active.
+	for _, key := range []string{"OPENSHELL_GATEWAY", "OPENSHELL_GATEWAY_ENDPOINT", "OPENSHELL_GATEWAY_INSECURE"} {
+		if err := os.Unsetenv(key); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	}
 	if err := run(os.Args[1:]); err != nil {
 		if errors.Is(err, errTerminated) {
@@ -50,7 +74,8 @@ func main() {
 			os.Exit(130)
 		}
 		if _, ok := errors.AsType[gatewayError](err); ok {
-			fmt.Fprintln(os.Stderr, "For connection errors check the port-forward and run: openshell status -g pilot")
+			fmt.Fprintln(os.Stderr, "For connection errors check the port-forward and run:",
+				proxyEnv+"openshell status")
 		}
 		fmt.Fprintln(os.Stderr, "hbox:", err)
 		os.Exit(1)
@@ -69,29 +94,63 @@ func option(arg, full string) bool {
 }
 
 func run(args []string) error {
-	if len(args) == 0 {
-		usageError("a command is required")
+	var action string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		action, args = args[0], args[1:]
+		switch action {
+		case "list", "spawn", "collect", "attach", "shell", "status", "destroy":
+		default:
+			usageError("unknown command: " + action)
+		}
 	}
-	action := args[0]
-	if action == "-h" || option(action, "--help") {
-		fmt.Println(usage)
-		return nil
-	}
-	switch action {
-	case "list", "spawn", "collect", "attach", "shell", "status", "destroy":
-	default:
-		usageError("unknown command: " + action)
-	}
-	var names, empty, hasName, end bool
-	var name string
-	for _, arg := range args[1:] {
+	canStart := action == "" || action == "spawn"
+	var names, hasName, end bool
+	var name, into string
+	var spawn spawnOptions
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		flag, inline, hasValue := strings.Cut(arg, "=")
+		value := func(previous string) string {
+			if previous != "" {
+				usageError("duplicate option: " + flag)
+			}
+			if !hasValue && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				inline = args[i]
+			}
+			if strings.TrimSpace(inline) == "" {
+				usageError(flag + " requires a value")
+			}
+			return inline
+		}
 		switch {
-		case !end && arg == "--":
+		case !end && action != "" && arg == "--":
 			end = true
 		case !end && (option(arg, "--help") || arg == "-h"):
 			switch action {
+			case "":
+				fmt.Println(usage)
 			case "spawn":
-				fmt.Println("usage: hbox spawn [-h] [--empty] [name]\n\nname defaults to the Git root name.\n--empty  Skip uploading committed Git history.")
+				fmt.Println(`usage: hbox spawn [options] [--empty | repo] [name]
+
+Send HEAD from the current Git worktree, or specify owner/repo for GitHub,
+an HTTPS URL or git@host:path.
+name defaults to the repository name or local Git root name.
+
+--empty       Skip uploading committed Git history.
+
+` + newSessionHelp + `
+
+  hbox spawn owner/repo demo --size M --detach --task "Fix the tests and commit the change."`)
+			case "collect":
+				fmt.Println(`usage: hbox collect [name] [--into dir]
+
+Omit name for this worktree's only session.
+--into  Create a new repository at the base commit.`)
+			case "destroy":
+				fmt.Println(`usage: hbox destroy [name]
+
+Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			case "list":
 				fmt.Println("usage: hbox list [-h] [--names]")
 			default:
@@ -101,7 +160,27 @@ func run(args []string) error {
 		case !end && action == "list" && option(arg, "--names"):
 			names = true
 		case !end && action == "spawn" && option(arg, "--empty"):
-			empty = true
+			spawn.empty = true
+		case !end && canStart && (flag == "-m" || flag == "--task"):
+			spawn.task = value(spawn.task)
+		case !end && canStart && arg == "--detach":
+			spawn.detach = true
+		case !end && canStart && flag == "--image":
+			spawn.image = value(spawn.image)
+		case !end && canStart && flag == "--size":
+			spawn.size = strings.ToUpper(value(spawn.size))
+			if _, ok := sizes[spawn.size]; !ok {
+				usageError("--size must be S, M, L or XL")
+			}
+		case !end && action == "collect" && flag == "--into":
+			into = value(into)
+		case action == "":
+			usageError("unexpected argument: " + flag + ". See hbox --help")
+		case action == "spawn" && !hasName && spawn.repo == "" && strings.ContainsAny(arg, "/:"):
+			spawn.repo = repositoryURL(arg)
+			if spawn.repo == "" {
+				usageError("expected owner/repo, https://host/path or git@host:path")
+			}
 		case action == "list" || hasName || (!end && strings.HasPrefix(arg, "-")):
 			usageError("unexpected argument: " + arg)
 		default:
@@ -110,24 +189,52 @@ func run(args []string) error {
 		}
 	}
 	if action == "list" {
-		cmd := sandbox(context.Background(), "list", "--selector", label)
+		gw, err := activeGateway()
+		if err != nil {
+			return err
+		}
+		cmd := gw.sandbox(context.Background(), "list", "--selector", label)
 		if names {
 			cmd.Args = append(cmd.Args, "--names")
 		}
 		return execute(cmd)
 	}
-	if !hasName {
-		if action != "spawn" {
-			usageError("a sandbox name is required")
+	// codex exec treats a lone dash as a request to read stdin.
+	if spawn.detach && (spawn.task == "" || spawn.task == "-") {
+		usageError("--detach requires -m or --task with explicit text")
+	}
+	if repo := spawn.repo; repo != "" {
+		if spawn.empty {
+			usageError("--empty cannot be combined with a repository")
 		}
-		root, err := output(command("git", "rev-parse", "--show-toplevel"))
-		if err != nil {
+		if !hasName {
+			name = strings.ToLower(strings.TrimSuffix(filepath.Base(repo[strings.LastIndex(repo, ":")+1:]), ".git"))
+			hasName = true
+		}
+	}
+	infer := !hasName && (action == "" || action == "collect" || action == "destroy")
+	if !hasName && !infer && action != "spawn" {
+		usageError("a sandbox name is required")
+	}
+	if hasName && !validName(name) {
+		usageError(fmt.Sprintf("Use 1–%d lowercase letters, digits or hyphens, starting with a letter and ending alphanumeric.", maxNameLen))
+	}
+	if infer || (action == "spawn" && spawn.repo == "" && (!spawn.empty || !hasName)) {
+		if err := spawn.local(); err != nil {
 			return err
 		}
-		name = strings.ToLower(filepath.Base(root))
-	}
-	if !validName.MatchString(name) {
-		usageError("Use 1–27 lowercase letters, digits or hyphens, starting with a letter and ending alphanumeric.")
+		if infer && spawn.key == "" {
+			return errors.New("unknown Git directory creation time. Use hbox spawn NAME or hbox list and an explicit name")
+		}
+		if !hasName {
+			name = strings.ToLower(filepath.Base(spawn.root))
+			if !validName(name) {
+				if spawn.key == "" {
+					usageError("specify a valid sandbox name with hbox spawn NAME")
+				}
+				name = ("project-" + spawn.key)[:maxNameLen]
+			}
+		}
 	}
 	if action != "status" {
 		// Serialize local updates. The descriptor closes on exec into herdr-core.
@@ -147,27 +254,57 @@ func run(args []string) error {
 			return err
 		}
 	}
-	var box sandboxInfo
-	var w window
-	var err error
-	if action != "spawn" {
-		box, err = managed(context.Background(), name)
+	gw, err := activeGateway()
+	if err != nil {
+		return err
+	}
+	if infer {
+		match, err := gw.projectName(spawn.key)
 		if err != nil {
 			return err
 		}
+		switch {
+		case match == "" && action != "":
+			return fmt.Errorf("no session for this worktree. Check hbox list and use hbox %s NAME", action)
+		case match == "":
+			action = "spawn"
+		case action == "" && len(args) > 0:
+			return fmt.Errorf("%s already exists. -m/--task, --detach, --size and --image require a new session. "+
+				"Run hbox to return or hbox spawn NEW-NAME to start another", match)
+		default:
+			name = match
+			if action == "" {
+				action = "attach"
+			}
+		}
 	}
-	if action == "spawn" || action == "attach" {
+	var box sandboxInfo
+	var w window
+	if action != "spawn" {
+		box, err = gw.managed(context.Background(), name)
+		if err != nil {
+			return err
+		}
+		if infer {
+			if err := gw.verifyProject(name, box, spawn.key); err != nil {
+				return fmt.Errorf("%s: %w. Inspect with hbox status %s or hbox shell %s", name, err, name, name)
+			}
+		}
+	}
+	if (action == "spawn" && !spawn.detach) || action == "attach" {
 		w, err = windowArgs()
 		if err != nil {
 			return err
 		}
 	}
 	if action == "spawn" || action == "collect" {
-		box, err = transfer(action, name, empty, box)
+		box, err = gw.transfer(action, name, box, spawn, into)
 		if err != nil || action == "collect" {
 			return err
 		}
-		fmt.Println("Reconnect with: hbox attach", name)
+		if !spawn.detach {
+			fmt.Println("Reconnect with: hbox attach", name)
+		}
 	}
 	switch action {
 	case "status":
@@ -178,14 +315,20 @@ func run(args []string) error {
 		if box.Phase != "Ready" {
 			return nil
 		}
-		live, err := terminals(context.Background(), name)
+		terms, err := gw.terminals(context.Background(), name, "--all")
 		if err != nil {
 			return err
 		}
 		for _, key := range []string{"codex", "shell"} {
 			state := "missing"
-			if term, ok := live[key]; ok {
+			if term, ok := terms[key]; ok {
 				state = cmp.Or(term.Status, term.State)
+				if term.State == "finished" {
+					state = term.State
+					if term.ExitCode != nil {
+						state = fmt.Sprintf("finished (exit %d)", *term.ExitCode)
+					}
+				}
 				if state == "" {
 					return fmt.Errorf("missing terminal state for %s", key)
 				}
@@ -194,34 +337,57 @@ func run(args []string) error {
 		}
 		return nil
 	case "destroy":
-		return destroy(name, box.ID)
-	case "shell":
-		if err := connect(name, false); err != nil {
+		return gw.destroy(name, box.ID)
+	default:
+		if err := gw.connect(name, action != "shell", spawn); err != nil {
 			return err
+		}
+		if spawn.detach {
+			fmt.Println("Check the task with: hbox status", name)
+			return nil
+		}
+		if action != "shell" {
+			return w.openDevice(gw, name, box.ID)
 		}
 		path, err := exec.LookPath("herdr-core")
 		if err != nil {
 			return err
 		}
 		return syscall.Exec(path, []string{"herdr-core", "attach", "hbox-" + name + "/shell"}, os.Environ())
-	default:
-		return w.openDevice(name, box.ID)
 	}
 }
 
 // Defer exit only while a transfer owns temporary files. Separate signal
 // contexts preserve the shell exit code without parsing signal descriptions.
-func transfer(action, name string, empty bool, box sandboxInfo) (sandboxInfo, error) {
+func (gw gateway) transfer(action, name string, box sandboxInfo, spawn spawnOptions, into string) (sandboxInfo, error) {
 	term, stopTerm := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stopTerm()
 	ctx, stop := signal.NotifyContext(term, os.Interrupt)
 	defer stop()
 
+	// Git's own list covers repository-local overrides, including the index
+	// and object store. Keep them only for operations on the caller's checkout.
+	var overrides []string
+	if spawn.repo != "" || into != "" {
+		keys, err := output(commandContext(ctx, "git", "rev-parse", "--local-env-vars"))
+		if err != nil {
+			return box, err
+		}
+		for key := range strings.FieldsSeq(keys) {
+			if _, set := os.LookupEnv(key); !set {
+				continue
+			}
+			overrides = append(overrides, key)
+			if err := os.Unsetenv(key); err != nil {
+				return box, err
+			}
+		}
+	}
 	var err error
 	if action == "spawn" {
-		box, err = spawn(ctx, name, empty)
+		box, err = gw.spawn(ctx, name, spawn)
 	} else {
-		err = collect(ctx, name, box.Labels["hbox-base"])
+		err = gw.collect(ctx, name, box.Labels["hbox-base"], into, overrides)
 	}
 	if term.Err() != nil {
 		return box, errTerminated
@@ -241,8 +407,8 @@ func transfer(action, name string, empty bool, box sandboxInfo) (sandboxInfo, er
 	return box, err
 }
 
-func destroy(name, id string) error {
-	fmt.Printf("Delete %s and its entire disk? Type %s to confirm: ", name, name)
+func (gw gateway) destroy(name, id string) error {
+	fmt.Printf("Delete %s on %s and its entire disk? Type %s to confirm: ", name, gw, name)
 	answer, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil && answer == "" {
 		return err
@@ -251,7 +417,7 @@ func destroy(name, id string) error {
 		return errors.New("cancelled")
 	}
 	check := func() error {
-		box, err := managed(context.Background(), name)
+		box, err := gw.managed(context.Background(), name)
 		if err != nil {
 			return err
 		}
@@ -264,16 +430,16 @@ func destroy(name, id string) error {
 		return err
 	}
 	// Keep the sandbox available for recovery if local cleanup fails.
-	if _, err := device(name, id, true); err != nil {
+	if _, err := gw.device(name, id, true); err != nil {
 		return err
 	}
-	if err := machine(name, true); err != nil {
+	if err := gw.machine(name, true); err != nil {
 		return err
 	}
 	if err := check(); err != nil {
 		return err
 	}
-	return execute(sandbox(context.Background(), "delete", name))
+	return execute(gw.sandbox(context.Background(), "delete", name))
 }
 
 func reportCleanup(err error) {

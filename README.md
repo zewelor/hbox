@@ -2,27 +2,40 @@
 
 Run Codex in a remote [OpenShell](https://github.com/ai-openshell/openshell) sandbox, reconnect through Herdr, and bring commits back for local review.
 
-```sh
-hbox spawn demo     # Send the current Git commit and open Codex in Sheprd
-hbox attach demo    # Return to the live terminal later
-hbox collect demo   # Bring back commits without switching branches
-```
+**Experimental** · Linux desktop · Go binary · OpenShell
 
-**Pilot status** · Linux desktop · Go binary · OpenShell 0.1.12
-
-hbox is a desktop client for an existing OpenShell deployment. The Git round trip
-has been tested offline. End-to-end verification on a live cluster is still pending.
+After [setup](#setup), focus a Sheprd window and run these commands from a
+local Git worktree with at least one commit. Use a SHA-1 repository with
+full history. Shallow clones are unsupported.
 
 > [!WARNING]
-> **Use a disposable test repository.** By default, `spawn` sends all history
-> reachable from `HEAD`, including deleted files and any secrets committed in
-> the past. Run `hbox spawn --empty demo` to skip the upload entirely.
+> **Use a disposable test repository.** The first launch sends the full history
+> reachable from `HEAD`, including deleted files and any previously committed
+> secrets. Staged, unstaged and untracked changes stay local.
+
+```sh
+hbox                # Start Codex in Sheprd
+hbox                # Return to the same sandbox without uploading again
+hbox collect        # Import committed work for review without switching branches
+hbox destroy        # After review, type the sandbox name to confirm deletion
+```
+
+To give Codex its first task, **replace the first command** with
+`hbox -m "Review the parser and add a test"`. The long form is `--task`.
+On first run, interactive Codex may ask **“Trust this folder?”** in Sheprd
+before processing the message. Check the terminal before resending. If
+disconnected, run `hbox status NAME` and `hbox attach NAME`. Reconnecting never
+resends the prompt.
+
+To run without opening Sheprd, start with
+`hbox --detach --size M -m "Fix the failing tests and commit the change."`
+and [check the task status](#start-with-a-task) before collecting.
 
 ## How it works
 
 | Step | On your laptop | In the sandbox |
 | --- | --- | --- |
-| **Spawn** | Pack `HEAD` into a Git bundle. Open a dedicated Sheprd device. | Check out branch `work` in `/sandbox/work`. Start Codex and Bash. |
+| **Spawn** | Pack `HEAD` into a Git bundle. Open a dedicated Sheprd device unless detached. | Check out branch `work` in `/sandbox/work`. Start Codex and, for interactive sessions, Bash. |
 | **Attach** | Select the device and focus the Codex tab. | Reuse the live terminal or start a fresh process if it exited. |
 | **Collect** | Import commits under `refs/hbox/<name>/<commit>` and print a review command. | Export new commits from a clean working tree. |
 
@@ -30,26 +43,109 @@ Your local branch, index, and working files stay in place. Local remotes,
 uncommitted edits, untracked files, submodule repositories, and external Git LFS
 objects stay behind. A new Codex process does not automatically resume a conversation.
 
+hbox starts interactive sessions with `codex --no-daemon --approve-for-me`.
+**Approve for me** uses `workspace-write` and sends approval
+requests to an automatic reviewer that can approve or deny them. OpenShell
+restrictions still apply. Reconnecting leaves a running process and its settings
+unchanged.
+
+### How hbox chooses a sandbox
+
+New local sessions, including named `spawn` sessions, carry an OpenShell
+label derived from the host name, Git worktree and Git directory paths, and
+the Git directory inode and creation time. If the filesystem lacks creation
+times, use explicit sandbox names. Subdirectories and later commits keep the
+same session. Another clone or linked worktree has its own identity. The default
+name is the lowercase worktree directory name. If it exceeds 19 characters
+or is otherwise invalid, hbox uses `project-<hash>`.
+
+With one match, `hbox`, `hbox collect` and `hbox destroy` check that the sandbox
+is managed, ready and contains the initialized project. With no match, only
+`hbox` creates a sandbox. If the name is taken, choose `hbox spawn NEW-NAME`.
+For multiple matches, older sessions, remote repositories, empty sandboxes or
+a moved checkout, use `hbox list` and the explicit names. Check the target
+before running `hbox attach NAME`, `hbox collect NAME` or `hbox destroy NAME`.
+
+### Start with a task
+
+`hbox` and `hbox spawn` accept `-m` or `--task`, `--detach`, `--size` and `--image`
+only for a new session. Run `hbox` without options to return, or use
+`hbox spawn demo --task "Fix the failing tests and commit the change."`
+to start a separate interactive session. For text beginning with a dash,
+use `--task=TEXT` or `-m=TEXT`. Keep secrets out of task text because command
+arguments can appear in shell history and process listings.
+
+To run one task without opening Sheprd, use `--detach` with `--task`.
+
+```sh
+hbox spawn owner/repo demo --size M --detach --task "Fix the failing tests and commit the change."
+hbox status demo
+hbox collect demo --into ./review
+```
+
+Detached tasks run with `codex --no-daemon exec --approve-for-me`. A successful
+launch means Herdr started the terminal. Wait for `codex finished (exit 0)`
+before collecting. The shell is created on demand, so `shell missing` is
+expected at first. To read the output, run `hbox shell demo` and then
+`hc read codex --lines 200` in the sandbox. Read the output before reconnecting.
+After the task exits, `hbox attach demo` (or `hbox` for a local session)
+starts a new interactive process without repeating the task.
+
+### Choose the sandbox size and image
+
+Use `--size` to set CPU and memory limits for a new sandbox. Sizes are
+case-insensitive.
+
+| Size | CPU | RAM |
+| --- | ---: | ---: |
+| S (default) | 0.5 | 512 MiB |
+| M | 1 | 2 GiB |
+| L | 2 | 4 GiB |
+| XL | 4 | 8 GiB |
+
+```sh
+hbox spawn demo --size L --image registry.example.org/team/codex:go
+```
+
+`--image` overrides `ghcr.io/zewelor/codex:latest` for this launch. Use a
+trusted registry image with the tools listed under [prerequisites](#1-check-the-prerequisites).
+hbox resolves the tag or digest with skopeo before creating the sandbox.
+Existing sandboxes keep their image and limits.
+
 ## Setup
 
 ### 1. Check the prerequisites
 
-The pilot uses the following settings. Gateway, workspace, provider, and image
-names are currently fixed in [the launcher](cmd/hbox).
-
 | Component | Requirement |
 | --- | --- |
-| Desktop | Linux, Git, OpenSSH, skopeo, `herdr-core`, Sheprd and GNU `env` |
-| OpenShell | CLI and a reachable gateway named `pilot` with mutual TLS and workspace `default` |
+| Desktop | Linux, Git, coreutils (including `stat`), skopeo, `herdr-core` and GNU `env`. Opening a device also requires Sheprd and OpenSSH. |
+| OpenShell | CLI and exactly one registered gateway profile, active and using HTTPS with mutual TLS (mTLS) in workspace `default` |
 | Authentication | A `codex-chatgpt` provider with a separately authorized ChatGPT session and your account UUID |
 | Sandbox | Access to [the Codex image](https://github.com/zewelor/docker-images/tree/main/codex) at `ghcr.io/zewelor/codex:latest` and support for the [sandbox policy](cmd/hbox/policy.yaml) |
 
 The sandbox image supplies Git, Bash, Node.js (for login), Codex and Herdr
 Core (`hc`). Optional name completion needs Zsh and GNU `timeout` on the desktop.
 
+Check that `openshell gateway list` shows only your trusted gateway. A second
+profile blocks hbox even if it is inactive. Replace `NAME` with the profile
+name. Start it with an ASCII letter or digit and use only ASCII letters,
+digits, dots, underscores and hyphens.
+
+```sh
+unset OPENSHELL_GATEWAY OPENSHELL_GATEWAY_ENDPOINT OPENSHELL_GATEWAY_INSECURE
+openshell gateway list
+openshell gateway select NAME
+openshell status
+```
+
+hbox ignores these environment overrides and checks for an HTTPS endpoint
+and `auth: "mtls"` in `openshell gateway list -o json`. Saved Herdr and SSH
+commands use the same profile name. Keep the profile and its endpoint stable
+while the sandbox exists.
+
 Set `CODEX_ACCOUNT_ID` to the account UUID or store the UUID in
 `~/.config/openshell/hbox-account-id` (under `$XDG_CONFIG_HOME` if set).
-Keep personal CLI sessions, production repositories, and existing volumes out of the pilot.
+Keep personal CLI sessions, production repositories, and existing volumes out of the test.
 
 ### 2. Install the launcher
 
@@ -72,7 +168,6 @@ For a first installation with `~/bin` on your `PATH`, run from a clean checkout:
 mkdir -p ~/bin
 go build -o ~/bin/hbox ./cmd/hbox
 hbox --help
-openshell status -g pilot
 ```
 
 If `~/bin/hbox` is a symlink to the original launcher, keep its
@@ -149,28 +244,60 @@ integrating them. Only commits descending from the original commit are accepted.
 > `hbox destroy demo` permanently deletes the sandbox, disk, and device after
 > you type the name to confirm. Collect and verify your work first.
 
+### Start without a local checkout
+
+Run one of these commands from any directory. The optional last argument
+sets the sandbox name if the repository name is unsuitable or already taken.
+
+```sh
+hbox spawn owner/repo demo
+hbox spawn https://example.org/team/repo.git demo
+hbox spawn git@example.org:team/repo.git demo
+```
+
+`owner/repo` uses GitHub over HTTPS. Git clones the default branch into a
+temporary bare repository on your computer using your local Git authentication.
+Use a credential helper or SSH, never a token in the URL. Only the committed
+history reachable from the branch tip goes to the sandbox.
+
+After Codex commits its work, choose a **new** directory for review.
+
+```sh
+hbox collect demo --into ./review
+```
+
+This downloads the full history from the sandbox, checks out the original
+commit with detached HEAD and prints a diff command. The new repository has
+no remote. For later incremental transfers, run `hbox collect demo` inside it.
+Sandboxes started with `--empty` have no base commit and cannot use `collect`.
+
 ## Command reference
 
 | Command | Purpose |
 | --- | --- |
-| `hbox spawn [name]` | Use the Git root directory name by default. Resolve the latest image to a digest for each new sandbox. |
-| `hbox spawn --empty name` | Start without a project, including outside a Git checkout. |
+| `hbox [options]` | Start or return to the local worktree session. Use options only on first launch. |
+| `hbox spawn [options] [name]` | Send HEAD from the current Git worktree. See `hbox spawn --help` for task, size and image options. |
+| `hbox spawn [options] repo [name]` | Start from GitHub shorthand, HTTPS or SSH. |
+| `hbox spawn [options] --empty [name]` | Start without uploading a project. Supply a name outside a Git checkout. |
 | `hbox list [--names]` | List sandboxes managed by hbox. |
 | `hbox status name` | Show the sandbox phase and named terminal states when ready. |
 | `hbox attach name` | Open the sandbox device in Sheprd. |
 | `hbox shell name` | Connect to a persistent Bash separate from the GUI shell. Detach with Ctrl+backslash. |
-| `hbox collect name` | Import the sandbox's committed work for review. |
-| `hbox destroy name` | Remove the device, sandbox, and disk. |
+| `hbox collect [name] [--into dir]` | Import commits here or create a new repository for review. |
+| `hbox destroy [name]` | Type the name to confirm deletion of the device, sandbox, and disk. |
 
 ## Troubleshooting
 
-**Gateway unavailable.** Check `openshell gateway list` and `openshell status -g pilot`.
-If your deployment uses port forwarding, restart the tunnel in a separate
-terminal. For example, adapt the namespace, service, and ports to your cluster:
+**Gateway unavailable.** Check the active profile and connection using the
+[setup commands](#1-check-the-prerequisites). If your deployment uses port
+forwarding, restart the tunnel in a separate terminal.
 
-```sh
-kubectl -n openshell-pilot port-forward --address 127.0.0.1 service/openshell-pilot 18080:8080
-```
+**Codex reports a `bwrap` error even when reading a file.**
+[OpenShell](https://github.com/ai-openshell/openshell/blob/v0.1.12/docs/security/best-practices.mdx#L239)
+can block `CLONE_NEWUSER`, which [Codex](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/linux-sandbox/src/bwrap.rs#L352-L356)
+needs to create a user namespace for its inner sandbox. Codex may request a
+retry, which the automatic reviewer can decline. If Codex asks you directly,
+review the exact command and grant one-time approval only if it is safe to run.
 
 **Interrupted upload.** Run `hbox shell demo`, then `git -C /sandbox/work status`
 in the sandbox. The shell works independently of the Codex login helper.
@@ -178,25 +305,30 @@ in the sandbox. The shell works independently of the Codex login helper.
 Preserve any work before recreating an incomplete sandbox.
 
 **Device conflicts.** hbox updates SSH configuration and the Sheprd device
-catalog. Avoid editing either during spawn, attach, or destroy. Inspect any
-conflicting entries before retrying.
+catalog. Avoid editing either file during spawn, attach, or destroy. If you
+replace a gateway, check for old local entries before reusing a sandbox name.
 
 ## Development
 
-Run these required offline checks on Linux with Go, Git, Bash, coreutils and `flock` from
+Run these required offline checks on Linux with Go, Git, Bash, coreutils, golangci-lint and `flock` from
 util-linux. The tests use temporary homes and Git repositories, and simulate
 OpenShell, skopeo, Herdr and Sheprd. They require no gateway or credentials.
+Use the golangci-lint release pinned in [Verify](.github/workflows/verify.yaml).
+With mise, run `mise x golangci-lint@VERSION -- golangci-lint run` with that
+version in place of the last command below.
 
 ```sh
 go test ./...
 go mod tidy -diff
 go build -o /dev/null ./cmd/hbox
-mise x golangci-lint@2.16.0 -- golangci-lint run
+golangci-lint run
 ```
 
-The tests exercise Git round trips, interrupted transfers and device changes
-through concrete command sequences. For the pilot, these cover the known
-failure cases without maintaining separate input generators or a state model.
+The offline tests exercise Git round trips, interrupted transfers, gateway
+selection, worktree collisions and terminal reconnection. Concrete command
+sequences cover the small set of session transitions and verify the exact
+message arguments. A separate state model, generated inputs or formal proof
+would add maintenance without testing the real Git and CLI boundaries.
 
 Before switching an existing installation, compare both versions on a disposable
 repository and sandbox. Check login, device selection, Bash signals and detach,
@@ -204,5 +336,5 @@ reconnection, commit collection, cancelled deletion and confirmed removal of the
 sandbox, disk and device.
 
 The [login helper](cmd/hbox/prepare-auth.sh) is distributed unchanged from
-[OpenShell v0.1.12](https://github.com/ai-openshell/openshell/blob/v0.1.12/scripts/agents/runtime/harnesses/codex/prepare-auth.sh)
+[OpenShell](https://github.com/ai-openshell/openshell/blob/v0.1.12/scripts/agents/runtime/harnesses/codex/prepare-auth.sh)
 under the [Apache License 2.0](cmd/hbox/prepare-auth.sh.LICENSE).

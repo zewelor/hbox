@@ -115,12 +115,9 @@ func info(ctx context.Context, address string) (terminal, error) {
 	return term, err
 }
 
-func (w window) openDevice(name, uid string) error {
+func (w window) openDevice(gw gateway, name, uid string) error {
 	ctx := context.Background()
-	if err := connect(name, true); err != nil {
-		return err
-	}
-	host, err := device(name, uid, false)
+	host, err := gw.device(name, uid, false)
 	if err != nil {
 		return err
 	}
@@ -167,17 +164,18 @@ func (w window) openDevice(name, uid string) error {
 			return w.call(ctx, nil, "tab", "focus", string(t.ID))
 		}
 	}
-	return w.createSpace(ctx, name, host, alias)
+	return w.createSpace(ctx, gw, name, host, alias)
 }
 
-func (w window) createSpace(ctx context.Context, name, host, alias string) error {
+func (w window) createSpace(ctx context.Context, gw gateway, name, host, alias string) error {
 	// Only space create identifies the intended terminal. Other shells may
 	// appear concurrently, so never send text to a guessed tab.
 	var space struct {
 		Host, Pane string
 		Workspace  identifier
 	}
-	if err := w.call(ctx, &space, "space", "create", "/sandbox/work", "--backend", "herdr-core", "--label", alias, "--focus"); err != nil {
+	// Focusing Bash before the send could submit the user's unfinished input.
+	if err := w.call(ctx, &space, "space", "create", "/sandbox/work", "--backend", "herdr-core", "--label", alias, "--no-focus"); err != nil {
 		return err
 	}
 	if space.Host != host {
@@ -208,19 +206,6 @@ func (w window) createSpace(ctx context.Context, name, host, alias string) error
 	if err != nil {
 		return err
 	}
-	if err := w.call(ctx, nil, "tab", "focus", id); err != nil {
-		return err
-	}
-	if err := w.call(ctx, nil, "run", "new_core_terminal"); err != nil {
-		return err
-	}
-	err = waitFor("No Bash tab opened on "+alias+".", func(ctx context.Context) (bool, error) {
-		tabs, err := inSpace(ctx)
-		return len(tabs) >= 2, err
-	})
-	if err != nil {
-		return err
-	}
 	address := alias + "/" + first
 	term, err := info(ctx, address)
 	if err != nil {
@@ -238,9 +223,22 @@ func (w window) createSpace(ctx context.Context, name, host, alias string) error
 		if err != nil || !term.attached() {
 			return false, err
 		}
-		live, err := terminals(ctx, name)
+		live, err := gw.terminals(ctx, name)
 		_, ok := live["codex"]
 		return ok, err
+	})
+	if err != nil {
+		return err
+	}
+	if err := w.call(ctx, nil, "tab", "focus", id); err != nil {
+		return err
+	}
+	if err := w.call(ctx, nil, "run", "new_core_terminal"); err != nil {
+		return err
+	}
+	err = waitFor("No Bash tab opened on "+alias+".", func(ctx context.Context) (bool, error) {
+		tabs, err := inSpace(ctx)
+		return len(tabs) >= 2, err
 	})
 	if err != nil {
 		return err

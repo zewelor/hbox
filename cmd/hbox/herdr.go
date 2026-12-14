@@ -14,11 +14,11 @@ import (
 //go:embed prepare-auth.sh
 var prepareAuth string
 
-func machine(name string, remove bool) error {
+func (gw gateway) machine(name string, remove bool) error {
 	alias := "hbox-" + name
-	// Sandbox names are restricted to lowercase letters, digits and hyphens.
-	old := strings.Join(remote(context.Background(), name, "/bin/sh", "-c").Args, " ")
-	via := pilotEnv + old
+	// Gateway and sandbox names have already been checked for shell safety.
+	old := strings.Join(gw.remote(context.Background(), name, "/bin/sh", "-c").Args, " ")
+	via := proxyEnv + old
 	var list struct {
 		Machines []struct {
 			Name, Target   string
@@ -35,7 +35,8 @@ func machine(name string, remove bool) error {
 		if m.Name != alias {
 			continue
 		}
-		if !m.Temporary || !m.Via || (m.Target != old && m.Target != via) {
+		legacy := m.Target == old || m.Target == "env -u OPENSHELL_GATEWAY_ENDPOINT "+old
+		if !m.Temporary || !m.Via || (!legacy && m.Target != via) {
 			return fmt.Errorf("unrelated Herdr machine already uses %s", alias)
 		}
 		if !remove && m.Target == via {
@@ -55,37 +56,48 @@ func machine(name string, remove bool) error {
 }
 
 type terminal struct {
-	Name, Status, State string
-	Argv                []string
-	PID                 int
-	Foreground          *struct {
+	Name, State string
+	Argv        []string
+	PID         int
+	Foreground  *struct {
 		PID  int
 		Argv []string
 	}
 }
 
-func terminals(ctx context.Context, name string) (map[string]terminal, error) {
-	var live struct{ Terminals []terminal }
-	if err := data(remote(ctx, name, "hc", "ls", "--json"), &live); err != nil {
+// hc ls reports a string or null. herdr-core get has a separate, structured status.
+type listedTerminal struct {
+	Name, Status, State string
+	ExitCode            *int `json:"exit_code"`
+}
+
+func (gw gateway) terminals(ctx context.Context, name string, flags ...string) (map[string]listedTerminal, error) {
+	var list struct{ Terminals []listedTerminal }
+	cmd := gw.remote(ctx, name, "hc", "ls", "--json")
+	cmd.Args = append(cmd.Args, flags...)
+	if err := data(cmd, &list); err != nil {
 		return nil, err
 	}
-	if live.Terminals == nil {
+	if list.Terminals == nil {
 		return nil, errors.New("missing Herdr terminal list")
 	}
-	named := make(map[string]terminal)
-	for _, term := range live.Terminals {
-		if term.Name != "" {
-			named[term.Name] = term
+	named := make(map[string]listedTerminal)
+	for _, term := range list.Terminals {
+		// Names are unique only among live terminals.
+		// Keep unnamed terminals too. A new task needs an empty history.
+		if term.State == "finished" && named[term.Name].State == "live" {
+			continue
 		}
+		named[term.Name] = term
 	}
 	return named, nil
 }
 
-func connect(name string, codex bool) error {
-	init := remote(context.Background(), name, "mkdir", "-p", "/sandbox/work")
+func (gw gateway) connect(name string, codex bool, opts spawnOptions) error {
+	init := gw.remote(context.Background(), name, "mkdir", "-p", "/sandbox/work")
 	if codex {
 		// Only the gateway handle belongs in the sandbox. Never use local Codex credentials.
-		init = remote(context.Background(), name, "bash", "-c", `set -eu
+		init = gw.remote(context.Background(), name, "bash", "-c", `set -eu
 export HOME=/sandbox
 mkdir -p /sandbox/work
 if [[ -s "$CODEX_HOME/auth.json" ]]; then exit 0; fi
@@ -96,10 +108,14 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 	if err := execute(init); err != nil {
 		return err
 	}
-	if err := machine(name, false); err != nil {
+	if err := gw.machine(name, false); err != nil {
 		return err
 	}
-	live, err := terminals(context.Background(), name)
+	var flags []string
+	if opts.task != "" {
+		flags = append(flags, "--all")
+	}
+	live, err := gw.terminals(context.Background(), name, flags...)
 	if err != nil {
 		return err
 	}
@@ -109,13 +125,31 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 		_, err := output(cmd)
 		return err
 	}
+	if opts.task != "" && len(live) != 0 {
+		return fmt.Errorf("%s already has terminal history. Message withheld. Check hbox status %s", name, name)
+	}
 	if _, ok := live["codex"]; codex && !ok {
-		fmt.Fprintf(os.Stderr, "Starting a new Codex process on %s. No running Codex terminal found.\n", name)
-		if err := start("codex", "env", "SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt", "SQLITE_TMPDIR=/tmp", "codex", "--no-daemon"); err != nil {
+		fmt.Fprintf(os.Stderr, "Starting a new Codex process on %s.\n", name)
+		args := []string{"env", "SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt",
+			"SQLITE_TMPDIR=/tmp", "codex", "--no-daemon"}
+		if opts.detach {
+			args = append(args, "exec")
+		}
+		args = append(args, "--approve-for-me")
+		if opts.detach && opts.empty {
+			args = append(args, "--skip-git-repo-check")
+		}
+		if opts.task != "" {
+			args = append(args, "--", opts.task)
+		}
+		if err := start("codex", args...); err != nil {
+			if opts.task != "" {
+				return fmt.Errorf("%w. Message delivery uncertain. Check hbox status %s before resending", err, name)
+			}
 			return err
 		}
 	}
-	if _, ok := live["shell"]; !ok {
+	if _, ok := live["shell"]; !ok && !opts.detach {
 		return start("shell", "bash", "-i")
 	}
 	return nil

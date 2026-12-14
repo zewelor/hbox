@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -16,7 +18,7 @@ import (
 const (
 	label = "managed-by=hbox"
 	// SSH and Herdr run these saved commands outside hbox's environment.
-	pilotEnv = "env -u OPENSHELL_GATEWAY_ENDPOINT "
+	proxyEnv = "env -u OPENSHELL_GATEWAY -u OPENSHELL_GATEWAY_ENDPOINT -u OPENSHELL_GATEWAY_INSECURE "
 )
 
 func command(tool string, args ...string) *exec.Cmd {
@@ -37,12 +39,43 @@ func commandContext(ctx context.Context, tool string, args ...string) *exec.Cmd 
 	return cmd
 }
 
-func sandbox(ctx context.Context, action string, args ...string) *exec.Cmd {
-	return commandContext(ctx, "openshell", append([]string{"sandbox", action, "-g", "pilot", "--workspace", "default"}, args...)...)
+type gateway string
+
+// Herdr saves a shell command, so only accept names safe as a single argument.
+var gatewayName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+func activeGateway() (gateway, error) {
+	var profiles []struct {
+		Name, Endpoint, Auth string
+		Active               bool
+	}
+	if err := data(command("openshell", "gateway", "list", "-o", "json"), &profiles); err != nil {
+		return "", err
+	}
+	if len(profiles) != 1 {
+		return "", fmt.Errorf("expected exactly one registered OpenShell gateway, found %d. Check openshell gateway list", len(profiles))
+	}
+	p := profiles[0]
+	if !p.Active {
+		return "", errors.New("no active OpenShell gateway. Run openshell gateway select NAME")
+	}
+	if !gatewayName.MatchString(p.Name) {
+		return "", fmt.Errorf("invalid OpenShell gateway name %q", p.Name)
+	}
+	endpoint, err := url.Parse(p.Endpoint)
+	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || p.Auth != "mtls" {
+		return "", errors.New("OpenShell gateway must use HTTPS with mutual TLS (mTLS)")
+	}
+	return gateway(p.Name), nil
 }
 
-func remote(ctx context.Context, name string, args ...string) *exec.Cmd {
-	return sandbox(ctx, "exec", append([]string{"-n", name, "--no-tty", "--no-login-shell", "--"}, args...)...)
+func (gw gateway) sandbox(ctx context.Context, action string, args ...string) *exec.Cmd {
+	base := []string{"sandbox", action, "-g", string(gw), "--workspace", "default"}
+	return commandContext(ctx, "openshell", append(base, args...)...)
+}
+
+func (gw gateway) remote(ctx context.Context, name string, args ...string) *exec.Cmd {
+	return gw.sandbox(ctx, "exec", append([]string{"-n", name, "--no-tty", "--no-login-shell", "--"}, args...)...)
 }
 
 // Delay the connection hint until the caller has ruled out Ctrl+C.
@@ -64,7 +97,7 @@ func execute(cmd *exec.Cmd) error {
 		code = -int(exit.Sys().(syscall.WaitStatus).Signal())
 	}
 	err = fmt.Errorf("%s %s failed (%d). %w", cmd.Args[0], cmd.Args[1], code, exit)
-	if cmd.Args[0] == "openshell" && cmd.Args[2] != "exec" {
+	if cmd.Args[0] == "openshell" && cmd.Args[1] == "sandbox" && cmd.Args[2] != "exec" {
 		return gatewayError{err}
 	}
 	return err
@@ -97,9 +130,9 @@ type sandboxInfo struct {
 	Labels    map[string]string
 }
 
-func managed(ctx context.Context, name string) (sandboxInfo, error) {
+func (gw gateway) managed(ctx context.Context, name string) (sandboxInfo, error) {
 	var box sandboxInfo
-	if err := data(sandbox(ctx, "get", name, "-o", "json"), &box); err != nil {
+	if err := data(gw.sandbox(ctx, "get", name, "-o", "json"), &box); err != nil {
 		return box, err
 	}
 	if box.Labels["managed-by"] != "hbox" {
