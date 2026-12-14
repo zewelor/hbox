@@ -31,6 +31,40 @@ To run without opening Sheprd, start with
 `hbox -d --size M -m "Fix the failing tests and commit the change."`
 and [check the task status](#start-with-a-task) before collecting.
 
+## Delegate from local Codex
+
+The optional **hbox** plugin adds one skill, `$hbox:delegate`. It needs a
+local Codex CLI with `codex plugin add`, [hbox setup](#setup) and the
+v0.2.0 CLI interface or compatible (including v0.2.1). Install it directly
+from [zewelor/hbox](https://github.com/zewelor/hbox).
+
+```sh
+codex plugin marketplace add zewelor/hbox
+codex plugin add hbox@hbox
+```
+
+Start a new Codex session in the disposable project you want to send.
+Only use history you can share with your gateway, including deleted files.
+Commit any edits needed for the task first.
+
+```text
+$hbox:delegate Fix the failing parser tests and show me the diff.
+```
+
+Save the sandbox name and base commit. After launch the task runs remotely
+even with your laptop closed. Check progress with `hbox status NAME`.
+To return, open Codex in the original worktree and substitute the saved
+name and commit in this request.
+
+```text
+$hbox:delegate Resume sandbox NAME from base SHA and review the result.
+```
+
+The skill checks the existing task, reads [test output](#start-with-a-task)
+and uses `hbox collect NAME` to review the diff under `refs/hbox/NAME/`.
+Your branch, index and files stay in place. Keep the sandbox until you
+have verified the result. [Deletion](#try-a-round-trip) requires confirmation.
+
 ## How it works
 
 | Step | On your laptop | In the sandbox |

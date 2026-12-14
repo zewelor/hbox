@@ -1,0 +1,20 @@
+{
+  "name": "hbox",
+  "interface": {
+    "displayName": "hbox"
+  },
+  "plugins": [
+    {
+      "name": "hbox",
+      "source": {
+        "source": "local",
+        "path": "./plugins/hbox"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

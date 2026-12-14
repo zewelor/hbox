@@ -1,0 +1,4 @@
+interface:
+  display_name: "Delegate to hbox"
+  short_description: "Run a remote Codex task and review its diff locally"
+  default_prompt: "Use $hbox:delegate to fix the failing parser tests and show me the diff."
