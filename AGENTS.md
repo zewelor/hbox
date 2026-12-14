@@ -2,6 +2,9 @@
 
 > I want to start an isolated Codex session on my project with one command, leave it running independently of my laptop, reconnect through Herdr, and bring the work back for local review.
 
+Prefer existing OpenShell and Git functionality. Keep the implementation simple
+and add complexity only for demonstrated use cases. When in doubt, simplify.
+
 ### Project skills
 
 Keep the CLI standard-library only. Use `golang-code-style` for readability,
