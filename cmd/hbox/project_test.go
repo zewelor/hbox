@@ -514,7 +514,7 @@ func TestLocalDetached(t *testing.T) {
 	const image = "registry.example.org:5000/team/codex"
 	pinned := image + "@sha256:" + strings.Repeat("b", 64)
 	tool(t, "skopeo", `[[ "${!#}" == "docker://`+image+`:dev" ]]; echo `+pinned)
-	out, stderr := cli(t, "", 0, "--size=m", "--image", image+":dev", "--detach", "-m", task)
+	out, stderr := cli(t, "", 0, "--size=m", "--image", image+":dev", "-d", "-m", task)
 	contains(t, out, "reachable history", "hbox status demo")
 	contains(t, stderr, "staged, unstaged and untracked")
 	check(t, read(t, home+"/codex.args"), "codex\x00--no-daemon\x00exec\x00--approve-for-me\x00--\x00"+task+"\x00")

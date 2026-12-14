@@ -28,7 +28,7 @@ disconnected, run `hbox status NAME` and `hbox attach NAME`. Reconnecting never
 resends the prompt.
 
 To run without opening Sheprd, start with
-`hbox --detach --size M -m "Fix the failing tests and commit the change."`
+`hbox -d --size M -m "Fix the failing tests and commit the change."`
 and [check the task status](#start-with-a-task) before collecting.
 
 ## How it works
@@ -68,7 +68,7 @@ before running `hbox attach NAME`, `hbox collect NAME` or `hbox destroy NAME`.
 
 ### Start with a task
 
-`hbox` and `hbox spawn` accept `-m` or `--task`, `--detach`, `--size` and `--image`
+`hbox` and `hbox spawn` accept `-m` or `--task`, `-d` or `--detach`, `--size` and `--image`
 only for a new session. Run `hbox` without options to return, or use
 `hbox spawn demo --task "Fix the failing tests and commit the change."`
 to start a separate interactive session. For text beginning with a dash,

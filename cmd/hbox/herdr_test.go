@@ -225,7 +225,7 @@ func TestSpawnTask(t *testing.T) {
 func TestDetachedTask(t *testing.T) {
 	setupGUI(t)
 	task := "Summarize this empty workspace."
-	out, _ := cli(t, "", 0, "spawn", "--empty", "demo", "--task", task, "--detach")
+	out, _ := cli(t, "", 0, "spawn", "--empty", "demo", "--task", task, "-d")
 	contains(t, out, "hbox status demo")
 	check(t, read(t, "codex.args"), "codex\x00--no-daemon\x00exec\x00--approve-for-me\x00--skip-git-repo-check\x00--\x00"+task+"\x00")
 	excludes(t, read(t, "calls"), "sheprd", "ssh-config", "herdr-core send", "--name shell")

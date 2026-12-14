@@ -18,7 +18,7 @@ import (
 
 const newSessionHelp = `New session options for hbox and hbox spawn:
   -m, --task TEXT  Give Codex an initial prompt. Use --task=TEXT for a leading dash.
-  --detach         Run the task once with codex exec without opening Sheprd.
+  -d, --detach     Run the task once with codex exec without opening Sheprd.
   --size SIZE      S (0.5 CPU, 512 MiB, default), M (1 CPU, 2 GiB), L (2 CPU, 4 GiB), XL (4 CPU, 8 GiB).
   --image REF      Use a compatible registry image by tag or digest (default: ` + defaultImage + `).`
 
@@ -163,7 +163,7 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			spawn.empty = true
 		case !end && canStart && (flag == "-m" || flag == "--task"):
 			spawn.task = value(spawn.task)
-		case !end && canStart && arg == "--detach":
+		case !end && canStart && (arg == "-d" || arg == "--detach"):
 			spawn.detach = true
 		case !end && canStart && flag == "--image":
 			spawn.image = value(spawn.image)

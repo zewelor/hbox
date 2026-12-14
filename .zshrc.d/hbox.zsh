@@ -5,7 +5,8 @@ _hbox() {
   start_opts=(
     '(-m --task)-m=[Give Codex an initial prompt]:task'
     '(-m --task)--task=[Give Codex an initial prompt]:task'
-    '--detach[Run the task once without opening Sheprd]'
+    '(-d --detach)-d[Run the task once without opening Sheprd]'
+    '(-d --detach)--detach[Run the task once without opening Sheprd]'
     '--size=[Select CPU and RAM limits]:size:(S M L XL)'
     '--image=[Use a compatible sandbox image]:registry image'
   )
