@@ -318,7 +318,7 @@ Sandboxes started with `--empty` have no base commit and cannot use `collect`.
 | `hbox spawn [options] repo [name]` | Start from GitHub shorthand, HTTPS or SSH. |
 | `hbox spawn [options] --empty [name]` | Start without uploading a project. Supply a name outside a Git checkout. |
 | `hbox list [--names]` | List sandboxes managed by hbox. |
-| `hbox status name` | Show the sandbox phase and named terminal states when ready. |
+| `hbox status name` | Show the sandbox phase, available exit code and failure details on `Error`, or named terminal states on `Ready`. |
 | `hbox attach name` | Open the sandbox device in Sheprd. |
 | `hbox shell name` | Connect to a persistent Bash separate from the GUI shell. Detach with Ctrl+backslash. |
 | `hbox collect [name] [--into dir]` | Import commits here or create a new repository for review. |

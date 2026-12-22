@@ -230,8 +230,61 @@ func TestOptionPrefixes(t *testing.T) {
 	contains(t, read(t, "calls"), "--names", "sandbox create")
 }
 
+func TestStatusFailure(t *testing.T) {
+	for _, tc := range []struct{ name, fields, want string }{
+		{"explicit OOM", `,"exit_code":137,"conditions":[
+			{"type":"Ready","status":"False","reason":"MainProcessFailed"},
+			{"type":"LastTermination","status":"True","reason":"OOMKilled","message":"Memory limit exceeded"}]`,
+			"exit_code 137\nreason \"OOMKilled\"\nmessage \"Memory limit exceeded\"\n"},
+		{"termination reason only", `,"exit_code":137,"conditions":[
+			{"type":"Ready","status":"False","reason":"MainProcessFailed","message":"Process exited with status 137"},
+			{"type":"LastTermination","status":"True","reason":"OOMKilled"}]`,
+			"exit_code 137\nreason \"OOMKilled\"\nmessage \"Process exited with status 137\"\n"},
+		{"termination message only", `,"exit_code":1,"conditions":[
+			{"type":"LastTermination","status":"True","message":"Process stopped"},
+			{"type":"Ready","status":"False","reason":"MainProcessFailed"}]`,
+			"exit_code 1\nreason \"MainProcessFailed\"\nmessage \"Process stopped\"\n"},
+		{"lowercase true", `,"exit_code":137,"conditions":[
+			{"type":"LastTermination","status":"true","reason":"OOMKilled"}]`,
+			"exit_code 137\nreason \"OOMKilled\"\n"},
+		{"lowercase false", `,"exit_code":137,"conditions":[
+			{"type":"LastTermination","status":"True","reason":"OOMKilled","message":"Previous failure"},
+			{"type":"Ready","status":"false","reason":"SandboxRestartFailed"}]`,
+			"exit_code 137\nreason \"SandboxRestartFailed\"\n"},
+		{"failed restart", `,"exit_code":137,"conditions":[
+			{"type":"LastTermination","status":"True","reason":"OOMKilled"},
+			{"type":"Ready","status":"False","reason":"SandboxRestartFailed","message":"Driver unavailable"}]`,
+			"exit_code 137\nreason \"SandboxRestartFailed\"\nmessage \"Driver unavailable\"\n"},
+		{"exit only", `,"exit_code":137`, "exit_code 137\n"},
+		{"no details", "", ""},
+		{"ready condition", `,"exit_code":null,"conditions":[
+			{"type":"LastTermination","status":"True","reason":"OOMKilled"},
+			{"type":"Ready","status":"False","reason":"LaunchFailed","message":"bad\nimage\u001b"}]`,
+			"reason \"LaunchFailed\"\nmessage \"bad image\\x1b\"\n"},
+		{"short message", `,"conditions":[{"type":"Ready","status":"False","message":"` + strings.Repeat("ą", 170) + `"}]`,
+			"message \"" + strings.Repeat("ą", 160) + "…\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setup(t)
+			t.Setenv("BOX", `{"phase":"Error","labels":{"managed-by":"hbox"}`+tc.fields+`}`)
+			out, stderr := cli(t, "", 0, "status", "demo")
+			check(t, out, "demo Error\n"+tc.want)
+			check(t, stderr, "")
+		})
+	}
+	t.Run("transport error", func(t *testing.T) {
+		setup(t)
+		tool(t, "openshell", `echo "$BOX"; echo "transport error" >&2; exit 7`)
+		out, stderr := cli(t, "", 1, "status", "demo")
+		check(t, out, "")
+		contains(t, stderr, "transport error", "openshell sandbox failed (7)", "openshell status")
+	})
+}
+
 func TestStatus(t *testing.T) {
 	setup(t)
+	t.Setenv("BOX", `{"phase":"Ready","labels":{"managed-by":"hbox"},"conditions":[
+		{"type":"LastTermination","status":"True","reason":"OOMKilled"}]}`)
 	tool(t, "openshell", `case "$*" in
  *"sandbox get"*) echo "$BOX";;
  *"hc ls --json --all") echo "$LIVE";;
