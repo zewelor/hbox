@@ -26,10 +26,9 @@ type spawnOptions struct {
 }
 
 var sizes = map[string]struct{ cpu, memory string }{
-	"S":  {cpu: "500m", memory: "512Mi"},
-	"M":  {cpu: "1", memory: "2Gi"},
-	"L":  {cpu: "2", memory: "4Gi"},
-	"XL": {cpu: "4", memory: "8Gi"},
+	"S": {cpu: "500m", memory: "1Gi"},
+	"M": {cpu: "1", memory: "2Gi"},
+	"L": {cpu: "2", memory: "8Gi"},
 }
 
 var commitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -216,7 +215,7 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 	if err := os.WriteFile(path, policy, 0600); err != nil {
 		return box, err
 	}
-	size := sizes[cmp.Or(opts.size, "S")]
+	size := sizes[cmp.Or(opts.size, "M")]
 	args = append(args, "--from", image, "--cpu", size.cpu, "--memory", size.memory, "--detach",
 		"--no-auto-providers", "--provider", "codex-chatgpt", "--env", "CODEX_HOME=/sandbox/.codex",
 		"--env", "SQLITE_TMPDIR=/tmp", "--env-from", "CODEX_ACCOUNT_ID", "--policy", path, "--", "/usr/bin/sleep", "infinity")

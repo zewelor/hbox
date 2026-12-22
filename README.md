@@ -132,10 +132,9 @@ case-insensitive.
 
 | Size | CPU | RAM |
 | --- | ---: | ---: |
-| S (default) | 0.5 | 512 MiB |
-| M | 1 | 2 GiB |
-| L | 2 | 4 GiB |
-| XL | 4 | 8 GiB |
+| S | 0.5 | 1 GiB |
+| M (default) | 1 | 2 GiB |
+| L | 2 | 8 GiB |
 
 ```sh
 hbox spawn demo --size L --image registry.example.org/team/codex:go

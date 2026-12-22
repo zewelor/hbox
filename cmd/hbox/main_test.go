@@ -157,7 +157,7 @@ func TestArguments(t *testing.T) {
 	cli(t, "", 2, "spawn", "demo", "-m")
 	cli(t, "", 2, "attach", "demo", "-m", "task")
 	cli(t, "", 2, "spawn", "--names")
-	cli(t, "", 2, "spawn", "demo", "--size", "XXL")
+	cli(t, "", 2, "spawn", "demo", "--size", "XL")
 	cli(t, "", 2, "spawn", "demo", "--size", "S", "--size", "L")
 	cli(t, "", 2, "spawn", "demo", "--image")
 	cli(t, "", 2, "spawn", "demo", "--image", "--empty")
@@ -278,16 +278,15 @@ func TestFailedCreate(t *testing.T) {
 	cli(t, "", 1, "spawn", "demo", "--empty")
 	calls := read(t, "calls")
 	contains(t, calls, "docker://ghcr.io/zewelor/codex:latest", "--from ghcr.io/zewelor/codex@sha256:"+strings.Repeat("a", 64), "sandbox create", "--env-from CODEX_ACCOUNT_ID")
-	contains(t, calls, "--cpu 500m --memory 512Mi")
+	contains(t, calls, "--cpu 1 --memory 2Gi")
 	excludes(t, calls, "sandbox exec", "machine add", "upload", os.Getenv("CODEX_ACCOUNT_ID"))
 }
 
 func TestSpawnSize(t *testing.T) {
 	for _, tc := range []struct{ size, limits string }{
-		{"s", "--cpu 500m --memory 512Mi"},
+		{"s", "--cpu 500m --memory 1Gi"},
 		{"M", "--cpu 1 --memory 2Gi"},
-		{"L", "--cpu 2 --memory 4Gi"},
-		{"xl", "--cpu 4 --memory 8Gi"},
+		{"L", "--cpu 2 --memory 8Gi"},
 	} {
 		t.Run(tc.size, func(t *testing.T) {
 			setup(t)

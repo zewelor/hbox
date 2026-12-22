@@ -7,7 +7,7 @@ _hbox() {
     '(-m --task)--task=[Give Codex an initial prompt]:task'
     '(-d --detach)-d[Run the task once without opening Sheprd]'
     '(-d --detach)--detach[Run the task once without opening Sheprd]'
-    '--size=[Select CPU and RAM limits]:size:(S M L XL)'
+    '--size=[Select CPU and RAM limits]:size:(S M L)'
     '--image=[Use a compatible sandbox image]:registry image'
   )
   if (( CURRENT == 2 )) || [[ $words[2] == -* ]]; then
