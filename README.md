@@ -83,6 +83,11 @@ requests to an automatic reviewer that can approve or deny them. OpenShell
 restrictions still apply. Reconnecting leaves a running process and its settings
 unchanged.
 
+New sandboxes use the [embedded policy](cmd/hbox/policy.yaml). Only the executable at
+`/opt/codex/bin/codex` in the selected image gets access for experiment lookups
+and read-only downloads from OpenAI and GitHub. Commands such as curl still
+need separate approval. Updating hbox leaves existing sandbox policies unchanged.
+
 ### How hbox chooses a sandbox
 
 New local sessions, including named `spawn` sessions, carry an OpenShell

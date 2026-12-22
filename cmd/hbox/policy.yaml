@@ -5,4 +5,28 @@ filesystem_policy:
   read_write: [/sandbox, /tmp, /dev/null, /dev/pts]
 landlock:
   compatibility: hard_requirement
-network_policies: {}
+network_policies:
+  codex_services:
+    binaries:
+      - path: /opt/codex/bin/codex
+    endpoints:
+      - host: ab.chatgpt.com
+        port: 443
+        protocol: rest
+        access: read-write
+        enforcement: enforce
+      - host: "*.oaiusercontent.com"
+        port: 443
+        protocol: rest
+        access: read-only
+        enforcement: enforce
+      - host: api.github.com
+        port: 443
+        protocol: rest
+        access: read-only
+        enforcement: enforce
+      - host: raw.githubusercontent.com
+        port: 443
+        protocol: rest
+        access: read-only
+        enforcement: enforce
