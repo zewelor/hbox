@@ -312,6 +312,9 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			return fmt.Errorf("missing sandbox phase for %s", name)
 		}
 		fmt.Println(name, box.Phase)
+		if box.Phase == "Error" {
+			box.printFailure()
+		}
 		if box.Phase != "Ready" {
 			return nil
 		}
@@ -354,6 +357,37 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			return err
 		}
 		return syscall.Exec(path, []string{"herdr-core", "attach", "hbox-" + name + "/shell"}, os.Environ())
+	}
+}
+
+func (box sandboxInfo) printFailure() {
+	if box.ExitCode != nil {
+		fmt.Println("exit_code", *box.ExitCode)
+	}
+	var failure, termination sandboxCondition
+	for _, c := range box.Conditions {
+		if c.Type == "Ready" && strings.EqualFold(c.Status, "False") {
+			failure = c
+		}
+		if c.Type == "LastTermination" && strings.EqualFold(c.Status, "True") {
+			termination = c
+		}
+	}
+	// A failed restart can retain the previous exit code and LastTermination.
+	// Only refine a generic process failure or fill in missing details.
+	if box.ExitCode != nil && (failure.Reason == "MainProcessFailed" || (failure.Reason == "" && failure.Message == "")) {
+		failure.Reason = cmp.Or(termination.Reason, failure.Reason)
+		failure.Message = cmp.Or(termination.Message, failure.Message)
+	}
+	if failure.Reason != "" {
+		fmt.Printf("reason %q\n", failure.Reason)
+	}
+	message := []rune(strings.Join(strings.Fields(failure.Message), " "))
+	if len(message) > 160 {
+		message = append(message[:160], '…')
+	}
+	if len(message) > 0 {
+		fmt.Printf("message %q\n", string(message))
 	}
 }
 

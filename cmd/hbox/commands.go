@@ -126,8 +126,14 @@ func data(cmd *exec.Cmd, dst any) error {
 }
 
 type sandboxInfo struct {
-	ID, Phase string
-	Labels    map[string]string
+	ID, Phase  string
+	Labels     map[string]string
+	ExitCode   *int32 `json:"exit_code"`
+	Conditions []sandboxCondition
+}
+
+type sandboxCondition struct {
+	Type, Status, Reason, Message string
 }
 
 func (gw gateway) managed(ctx context.Context, name string) (sandboxInfo, error) {
