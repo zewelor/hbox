@@ -1,12 +1,33 @@
 ---
 name: delegate
-description: Use when asked to work on the current repository in an OpenShell sandbox, delegate a task through hbox, resume an hbox task or collect its commits for local review. Exclude OpenShell setup and troubleshooting.
+description: Use when asked to work on the current repository in an OpenShell sandbox, delegate a task through hbox, resume an hbox task, collect its commits for local review, or help with detaching or cleaning up an existing hbox session (hbox or OpenShell?). For how-to questions, read this skill and advise without running any checks or commands. Exclude OpenShell setup, troubleshooting and sessions created outside hbox.
 ---
 
 # Delegate to hbox
 
-Work in the original local Git worktree. Leave the branch, index and files
-unchanged. Never merge or push.
+For procedural questions, give advice only. Do not run commands, even
+help or gateway checks. For cleanup questions, explain the steps below and stop.
+
+## Finish an existing hbox session
+
+- Use hbox for its sessions so it can also clean up the local device.
+  To disconnect only, switch devices in Sheprd or press Ctrl+backslash
+  in `hbox shell`. The sandbox and disk remain.
+- Identify the session with `hbox list` and check `hbox status NAME`.
+  If ambiguous, stop and ask which name.
+  Never guess or run bare `hbox` (it can create a session).
+- Wait for work to finish. In `hbox shell NAME`, check
+  `git -C /sandbox/work status`. Have intended changes committed there
+  and save anything else needed separately. Collection transfers commits
+  only. Deletion permanently loses unsaved work, including untracked files.
+- Explain **Collect and review** below, including the local commands,
+  failure stops and deletion conditions. Explicit consent must name the
+  sandbox and cover its entire disk.
+
+## Before taking action
+
+Use the original local Git worktree when available. Leave existing branches,
+indexes and files unchanged. Never merge or push.
 
 Check `hbox --help` for `status`, `shell` and `collect`, then `hbox spawn --help`
 for `--detach` and `--task`. Check gateway access with `hbox list --names`.
@@ -15,8 +36,11 @@ On failure or missing features, stop and point to
 
 ## Start once
 
-On return or uncertain delivery, go straight to **Monitor**. If the target
-is unclear, ask which listed sandbox to inspect. Never resend the task.
+For an existing session or uncertain delivery, never spawn or resend.
+If the target is unclear, ask which listed sandbox to inspect.
+For a detached task, follow **Monitor**. For interactive work, go to
+**Collect and review** once the work is finished and committed and the
+sandbox worktree is clean. Interactive Codex can stay open.
 
 For a new task, check `command -v herdr-core` before upload. If missing,
 stop and point to setup. Record the worktree root and HEAD commit. Inspect
@@ -24,13 +48,20 @@ stop and point to setup. Record the worktree root and HEAD commit. Inspect
 Before launch, explain that all history reachable from HEAD goes to the
 gateway, including deleted files and previously committed secrets. Confirm
 permission to share it if unclear. Staged, unstaged and untracked changes
-stay local. If needed for the task, stop and ask the user to commit them first.
+stay local by default. If needed, stop and ask the user to commit them first
+unless they explicitly request a snapshot and spawn help lists `--dirty`
+(v0.4.0). For that option, explain that the entire worktree is included
+(tracked changes, deletions and non-ignored new files, disk versions over
+staged ones). Check for secrets and get explicit permission for that upload
+before adding `--dirty` to the command below.
 
-Give the user the base SHA, an unused name and `hbox status NAME`.
+Give the user the launch HEAD, an unused name and `hbox status NAME`.
 Use up to 19 lowercase letters, digits and internal hyphens, starting with
 a letter. Recheck HEAD immediately before launch. Stop if it changed.
 Run `hbox spawn NAME --detach --task=TEXT` once. Pass one safely quoted,
 secret-free argument with the scope, constraints and expected tests.
+Record and share the uploaded base SHA (printed snapshot if created,
+otherwise launch HEAD).
 Ask Codex to report test commands and results, commit the intended changes
 in the sandbox and leave a clean tree without pushing. Include this instruction:
 "If bwrap blocks a required command, request approval for that command
@@ -38,7 +69,7 @@ through Codex's automatic reviewer. Respect a denial and report the blocker."
 
 ## Monitor
 
-Check `hbox status NAME` first. Poll while running.
+For `--detach` tasks, check `hbox status NAME` first. Poll while running.
 On `codex missing`, report that launch is unconfirmed and stop.
 On `codex blocked`, read the output and ask the user for the required decision.
 Only `codex finished (exit 0)` confirms process success.
@@ -46,25 +77,45 @@ Only `codex finished (exit 0)` confirms process success.
 Read the output before collecting or attaching. Open `hbox shell NAME` and run
 `hc read codex --lines 200` inside. Detach with Ctrl+backslash.
 `hbox attach NAME` can start a fresh process.
-Verify test commands and results separately. Report failed or skipped tests
-even on exit 0. Mark missing evidence as unverified and request redacted output.
 
 ## Collect and review
 
-Once the process has finished, run `hbox collect NAME` locally. Treat work
-from a failed process as partial. On any failure, keep the sandbox and disk
-and report the name, blocker, test status and recovery steps.
+For both interactive and detached work, verify test commands and results.
+Report failed or skipped tests even on exit 0. Mark missing evidence as
+unverified and request redacted output. Treat work from a failed process
+as partial. On any failure, keep the sandbox and disk and report the name,
+blocker, test status and recovery steps.
+
+- A session started with `--empty` has no base. Stop and keep the sandbox
+  and disk. Even `collect --into` cannot recover its commits.
+- In the original worktree, run `hbox collect NAME`.
+- Without a local clone (e.g. `hbox spawn org/projekt demo`), ask the user
+  for a new, nonexistent directory if unspecified. Run
+  `hbox collect NAME --into NEW_DIR`. The new repository has detached HEAD
+  at BASE and the result in `refs/hbox/NAME/TIP`. For later transfers run
+  `hbox collect NAME` inside that repository without `--into`.
+
+### Verify the result
+
+Limit collection advice to review. Each `collect` prints a diff command
+with the actual BASE and full ref. TIP in `refs/hbox/NAME/TIP` stands for
+the commit SHA, so use the exact ref printed for each transfer.
 
 - On `No new commits`, report that no ref was collected and stop.
 - For a dirty sandbox, inspect `git -C /sandbox/work status` via
   `hbox shell NAME`. Have pending work committed there before retrying collection.
-- On collection success, verify the reported base matches the saved launch SHA
-  when known and `refs/hbox/NAME/TIP` resolves to TIP. On mismatch, report
+- On success, compare BASE with the launch commit when known
+  (snapshot if created, otherwise launch HEAD). Use the
+  printed Git prefix (including `-C NEW_DIR` for `--into`) for all checks
+  from the directory where you ran `collect`. Verify
+  `git rev-parse refs/hbox/NAME/TIP` equals the reported TIP. On mismatch, report
   the discrepancy and the imported ref, then stop before reviewing.
-  Otherwise review `git --no-pager diff BASE refs/hbox/NAME/TIP` against the
-  task even if HEAD moved. Recheck local status. Report the ref, test evidence,
-  findings and gaps.
+  Otherwise run the diff command printed by `collect`. Review the changes
+  from BASE to `refs/hbox/NAME/TIP` against the task even if HEAD moved.
+  Recheck local status. Report the ref, test evidence, findings and gaps.
 
 Only after verified collection, successful task and review, and explicit
 approval to delete that sandbox and disk, offer `hbox destroy NAME` for
-the user to run and confirm.
+the user to run locally (in the original repository when available)
+and confirm by typing NAME.
+It permanently removes the sandbox, disk and device. Never run it yourself.
