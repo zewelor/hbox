@@ -7,6 +7,12 @@ and add complexity only for demonstrated use cases. When in doubt, simplify.
 
 ### Project skills
 
+When adding or changing user-facing hbox behavior, use
+`$planning-and-writing:writing-for-agents` to check the
+[`$hbox:delegate` skill](plugins/hbox/skills/delegate/SKILL.md) against the
+CLI and README. If its scope or instructions are outdated, update and
+verify the source skill in the same change.
+
 Keep the CLI standard-library only. Use `golang-code-style` for readability,
 `golang-error-handling` for subprocess failures, and `golang-testing` for
 offline regression tests. Use `golang-cli` for arguments, signals and exit
