@@ -25,6 +25,13 @@ verification. Reassess property-based testing, stateful/model-based testing
 and formal methods before substantial changes to public contracts, state
 transitions or concurrency. Record the decision, expected benefit and cost.
 
+Use Rapid when realistic inputs or operation sequences are too numerous to
+enumerate and you can check a property independently of the implementation.
+For stateful tests, check observable results after each step, as
+`TestDeviceLifecycle` does in [device_test.go](cmd/hbox/device_test.go).
+Prefer explicit cases for known regressions and exhaustive checks for small
+sets such as Zsh completion prefixes.
+
 ### Release a new version
 
 After verifying a task that changes production code or release contents

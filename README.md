@@ -407,7 +407,9 @@ Run these required offline checks on Linux with Go, Git, Bash, coreutils, golang
 OpenShell, skopeo, Herdr and Sheprd. They require no gateway or credentials.
 Use the golangci-lint release pinned in [Verify](.github/workflows/verify.yaml).
 With mise, run `mise x golangci-lint@VERSION -- golangci-lint run` with that
-version in place of the last command below.
+version in place of the last command below. Before working offline, run
+`go mod download` once to cache Rapid, the only test dependency outside the
+standard library.
 
 ```sh
 go test ./...
@@ -418,9 +420,11 @@ golangci-lint run
 
 The offline tests exercise Git round trips, interrupted transfers, gateway
 selection, worktree collisions and terminal reconnection. Concrete command
-sequences cover the small set of session transitions and verify the exact
-message arguments. A separate state model, generated inputs or formal proof
-would add maintenance without testing the real Git and CLI boundaries.
+sequences verify session transitions and exact message arguments.
+`TestDeviceLifecycle` uses Rapid to generate sequences of device registration,
+removal, interrupted cleanup and name conflicts. It checks the SSH files and
+Sheprd catalog after each step. To replay a failure, use the seed Rapid prints
+with `go test ./cmd/hbox -run '^TestDeviceLifecycle$' -count=1 -rapid.seed=SEED`.
 
 The Zsh test runs Tab in a real line editor without executing the buffer.
 It checks every unique prefix of the seven subcommands. This small, finite

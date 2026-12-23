@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 const (
@@ -17,7 +19,8 @@ const (
 	config          = ".ssh/config"
 	entry           = ".ssh/config.d/hbox-openshell-demo"
 	originalSSH     = "Include config.d/home\n# Include config.d/hbox-openshell-demo\n"
-	originalCatalog = `{"version":1,"selected_profile":"other","ssh":[{"id":"other","target":"other","label":"other","enabled":true,"session":"default"}]}`
+	otherProfile    = `{"id":"other","target":"other","label":"other","enabled":true,"session":"default"}`
+	originalCatalog = `{"version":1,"selected_profile":"other","ssh":[` + otherProfile + `]}`
 	sshConfig       = `echo 'Host openshell-demo.default
     User sandbox
     StrictHostKeyChecking yes
@@ -72,6 +75,90 @@ func TestDeviceRoundTrip(t *testing.T) {
 	if json.Unmarshal([]byte(originalCatalog), &want) != nil || json.Unmarshal([]byte(read(t, catalog)), &after) != nil || !reflect.DeepEqual(want, after) {
 		t.Fatalf("catalog changed: %v", after)
 	}
+}
+
+func TestDeviceLifecycle(t *testing.T) {
+	setupDevice(t)
+	addDevice(t)
+	// TestDeviceRoundTrip checks the SSH options. Retries must restore the same entry.
+	registeredEntry := read(t, entry)
+	initialSSH, initialCatalog := read(t, config), read(t, catalog)
+	const registeredSSH = "# hbox " + key + "\nInclude config.d/hbox-openshell-demo\n" + originalSSH
+	const registeredCatalog = `{"version":1,"selected_profile":"other","ssh":[` + otherProfile + `,{
+		"id":"` + key + `","label":"hbox-demo","target":"hbox-demo.` + key + `.invalid",
+		"session":"default","enabled":true
+	}]}`
+	var removed, registered any
+	if err := json.Unmarshal([]byte(originalCatalog), &removed); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(registeredCatalog), &registered); err != nil {
+		t.Fatal(err)
+	}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		put(t, entry, registeredEntry)
+		put(t, config, initialSSH)
+		put(t, catalog, initialCatalog)
+		wantEntry := []byte(registeredEntry)
+		wantSSH, wantCatalog := registeredSSH, registered
+
+		rt.Repeat(map[string]func(*rapid.T){
+			"register": func(rt *rapid.T) {
+				if host, err := testGateway.device("demo", uid, false); err != nil || host != "ssh:"+key {
+					rt.Fatalf("register returned %q, %v", host, err)
+				}
+				wantEntry = []byte(registeredEntry)
+				wantSSH, wantCatalog = registeredSSH, registered
+			},
+			"remove": func(rt *rapid.T) {
+				if _, err := testGateway.device("demo", uid, true); err != nil {
+					rt.Fatal(err)
+				}
+				wantEntry = nil
+				wantSSH, wantCatalog = originalSSH, removed
+			},
+			"interrupt cleanup": func(rt *rapid.T) {
+				if wantEntry == nil {
+					rt.Skip()
+				}
+				wantCatalog = removed
+				put(t, catalog, originalCatalog)
+				if rapid.Bool().Draw(rt, "include removed") {
+					wantSSH = originalSSH
+					put(t, config, wantSSH)
+				}
+			},
+			"reuse name": func(rt *rapid.T) {
+				if wantEntry == nil {
+					rt.Skip()
+				}
+				remove := rapid.Bool().Draw(rt, "remove")
+				if _, err := testGateway.device("demo", "new-id", remove); err == nil {
+					rt.Fatal("accepted a different sandbox ID")
+				}
+			},
+			"": func(rt *rapid.T) {
+				if body, err := readFile(entry); err != nil || !reflect.DeepEqual(body, wantEntry) {
+					rt.Fatalf("SSH entry = %q, want %q, error %v", body, wantEntry, err)
+				}
+				if got, err := os.ReadFile(config); err != nil || string(got) != wantSSH {
+					rt.Fatalf("SSH config = %q, want %q, error %v", got, wantSSH, err)
+				}
+				data, err := os.ReadFile(catalog)
+				if err != nil {
+					rt.Fatal(err)
+				}
+				var got any
+				if err := json.Unmarshal(data, &got); err != nil {
+					rt.Fatal(err)
+				}
+				if !reflect.DeepEqual(got, wantCatalog) {
+					rt.Fatalf("catalog = %v, want %v", got, wantCatalog)
+				}
+			},
+		})
+	})
 }
 
 func TestOrphanedInclude(t *testing.T) {
