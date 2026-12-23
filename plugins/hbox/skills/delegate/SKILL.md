@@ -93,12 +93,16 @@ blocker, test status and recovery steps.
   non-ignored new files. Disk versions win over staged ones. If the CLI
   warns about staged changes, report the warning and keep the sandbox
   until the user has accounted for any omitted versions.
-- In the original worktree, run `hbox collect NAME`.
-- Without a local clone (e.g. `hbox spawn org/projekt demo`), ask the user
-  for a new, nonexistent directory if unspecified. Run
-  `hbox collect NAME --into NEW_DIR`. The new repository has detached HEAD
-  at BASE and the result in `refs/hbox/NAME/TIP`. For later transfers run
-  `hbox collect NAME` inside that repository without `--into`.
+- In the original worktree, run `hbox collect NAME`. A named collect in
+  another clone with the launch commit imports into that clone.
+- Without a local clone, run `hbox collect NAME` outside Git. Repeat there
+  or elsewhere outside Git to reuse the private session copy. Report its
+  path and explain that `hbox destroy` keeps it. The user should remove it
+  manually only after saving needed work elsewhere.
+- For a user-selected new directory, run `hbox collect NAME --into NEW_DIR`.
+  If the CLI lacks automatic copies or refuses the destination, ask for a
+  new directory before using this option. For later transfers run
+  `hbox collect NAME` inside that copy without `--into`.
 
 ### Verify the result
 
@@ -114,7 +118,7 @@ the commit SHA, so use the exact ref printed for each transfer.
   via `hbox shell NAME`. Have pending work committed there before retrying.
 - On success, compare BASE with the launch commit when known
   (snapshot if created, otherwise launch HEAD). Use the
-  printed Git prefix (including `-C NEW_DIR` for `--into`) for all checks
+  printed Git prefix (including `-C` and its path when present) for all checks
   from the directory where you ran `collect`. Verify
   `git rev-parse refs/hbox/NAME/TIP` equals the reported TIP. On mismatch, report
   the discrepancy and the imported ref, then stop before reviewing.

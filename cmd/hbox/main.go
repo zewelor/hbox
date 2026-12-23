@@ -148,7 +148,9 @@ name defaults to the repository name or local Git root name.
 
 Collect commits and uncommitted work from disk, including deletions and
 non-ignored new files. Review against the uploaded base. Wait for edits to finish.
-Omit name for this worktree's only session.
+Omit name for this worktree's only session. Outside a repository, specify a name
+to create or reuse a private copy under $XDG_DATA_HOME/hbox/reviews
+(default ~/.local/share/hbox/reviews). hbox destroy keeps the copy.
 --into  Create a new repository at the base commit.`)
 			case "destroy":
 				fmt.Println(`usage: hbox destroy [name]
@@ -431,7 +433,7 @@ func (gw gateway) transfer(action, name string, box sandboxInfo, spawn spawnOpti
 	if action == "spawn" {
 		box, err = gw.spawn(ctx, name, spawn)
 	} else {
-		err = gw.collect(ctx, name, box.Labels["hbox-base"], into, overrides)
+		err = gw.collect(ctx, name, box, into, overrides)
 		if err == nil && box.Labels["hbox-dirty"] == "true" {
 			fmt.Fprintln(os.Stderr, "A merge can include your local snapshot. To integrate only agent work, select commits after the snapshot.")
 		}
@@ -454,6 +456,17 @@ func (gw gateway) transfer(action, name string, box sandboxInfo, spawn spawnOpti
 	return box, err
 }
 
+func (gw gateway) checkSandbox(ctx context.Context, name, id string) error {
+	box, err := gw.managed(ctx, name)
+	if err != nil {
+		return err
+	}
+	if id == "" || box.ID != id {
+		return fmt.Errorf("%s: Sandbox changed. Aborting", name)
+	}
+	return nil
+}
+
 func (gw gateway) destroy(name string, target sandboxInfo) error {
 	id := target.ID
 	dirty := target.Labels["hbox-dirty"] == "true"
@@ -468,17 +481,7 @@ func (gw gateway) destroy(name string, target sandboxInfo) error {
 	if strings.TrimSuffix(answer, "\n") != name {
 		return errors.New("cancelled")
 	}
-	check := func() error {
-		box, err := gw.managed(context.Background(), name)
-		if err != nil {
-			return err
-		}
-		if id == "" || box.ID != id {
-			return fmt.Errorf("%s: Sandbox changed. Aborting", name)
-		}
-		return nil
-	}
-	if err := check(); err != nil {
+	if err := gw.checkSandbox(context.Background(), name, id); err != nil {
 		return err
 	}
 	// Keep the sandbox available for recovery if local cleanup fails.
@@ -488,7 +491,7 @@ func (gw gateway) destroy(name string, target sandboxInfo) error {
 	if err := gw.machine(name, true); err != nil {
 		return err
 	}
-	if err := check(); err != nil {
+	if err := gw.checkSandbox(context.Background(), name, id); err != nil {
 		return err
 	}
 	if err := execute(gw.sandbox(context.Background(), "delete", name)); err != nil {

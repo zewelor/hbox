@@ -492,6 +492,7 @@ func TestInterruptedTransfer(test *testing.T) {
 		{"upload", "INT", 130},
 		{"exec", "INT", 130},
 		{"upload", "TERM", 143},
+		{"exec", "TERM", 143},
 	} {
 		test.Run(tc.stage+"/"+tc.signal, func(test *testing.T) {
 			test.Parallel()
@@ -534,11 +535,17 @@ esac
 			if tc.stage == "exec" {
 				args = []string{"collect", "demo"}
 			}
+			if tc.stage == "exec" && tc.signal == "TERM" {
+				t.dir = t.TempDir()
+			}
 			_, stderr := cli(t, "", tc.code, args...)
+			if tc.stage == "exec" && tc.signal == "TERM" {
+				checkNoReviews(t)
+			}
 			if tc.stage == "upload" {
 				check(t, git(t, ".", "rev-parse", "refs/hbox-base/demo"), strings.TrimSpace(read(t, "base")))
 			} else {
-				check(t, git(t, ".", "for-each-ref", "refs/hbox-base"), "")
+				check(t, git(t, t.home, "for-each-ref", "refs/hbox-base"), "")
 			}
 			excludes(t, stderr, "port-forward")
 			if paths, err := filepath.Glob(t.path(".git/hbox-*")); err != nil || len(paths) != 0 {
@@ -583,11 +590,12 @@ case "$2" in
      hbox-project=*) echo "${arg#*=}" > "$HOME/project";;
    esac; done;;
  get)
-   project= dirty=
+   project= dirty= id=`+uid+`
+   if [[ -f "$HOME/box-id" ]]; then id=$(<"$HOME/box-id"); fi
    if [[ -f "$HOME/project" ]]; then project=$(<"$HOME/project"); fi
    if [[ -f "$HOME/dirty" ]]; then dirty=$(<"$HOME/dirty"); fi
-   printf '{"id":"`+uid+`","phase":"Ready","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s","hbox-dirty":"%s"}}' \
-        "$(<"$HOME/base")" "$project" "$dirty";;
+   printf '{"id":"%s","phase":"Ready","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s","hbox-dirty":"%s"}}' \
+        "$id" "$(<"$HOME/base")" "$project" "$dirty";;
  ssh-config) `+sshConfig+`;;
  delete) exit "${DELETE_STATUS:-0}";;
  upload) cp "${9}" "$HOME${10}";;
@@ -603,6 +611,7 @@ case "$2" in
        exit 0;;
    esac
    set -- "${@//\/sandbox\//"$HOME"/sandbox/}"
+   if [[ -f "$HOME/next-id" ]]; then mv "$HOME/next-id" "$HOME/box-id"; fi
    if [[ -n ${TRUNCATE_BUNDLE:-} ]]; then
      "$@" | head -c -20
      exit
@@ -661,6 +670,8 @@ git commit -qam result`)
 	t.env["GIT_LFS_SKIP_SMUDGE"] = "0"
 	git(t, work, "config", "status.showUntrackedFiles", "no")
 	put(t, work+"/extra", "pending")
+	auto, _ := cli(t, "", 0, "collect", "demo")
+	contains(t, auto, "git -C '"+home+"/.local/share/hbox/reviews/")
 	const dest = "agent's review"
 	t.env["GIT_DIR"] = home + "/source/.git"
 	t.env["GIT_WORK_TREE"] = home + "/source"

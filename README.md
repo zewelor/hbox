@@ -366,15 +366,31 @@ temporary bare repository on your computer using your local Git authentication.
 Use a credential helper or SSH, never a token in the URL. Only the committed
 history reachable from the branch tip goes to the sandbox.
 
-After Codex finishes, choose a **new** directory for review.
+After Codex finishes, run this **outside a Git repository**.
 
 ```sh
-hbox collect demo --into ./review
+hbox collect demo
 ```
 
-This downloads the full history from the sandbox, checks out the original
-commit with detached HEAD and prints a diff command. The new repository has
-no remote. For later incremental transfers, run `hbox collect demo` inside it.
+The first successful transfer downloads the full history into a private
+repository under `$XDG_DATA_HOME/hbox/reviews`. If `XDG_DATA_HOME` is unset,
+empty or relative, the directory is `~/.local/share/hbox/reviews`. The copy
+has no remote and starts with detached HEAD at the launch commit. Each
+successful automatic collection prints the full path on stderr. Run the
+printed `git -C … diff …` command to review the result.
+
+Repeat the command from any directory outside Git to reuse the same copy.
+Later transfers exclude history reachable from the launch commit and leave
+earlier refs, HEAD, files and index alone. A new sandbox with the same name
+gets a separate copy. **`hbox destroy` leaves the local copy in place.**
+Remove it manually only after saving any work you need elsewhere.
+
+Inside a repository, `hbox collect demo` imports into that repository if it
+has the launch commit, even in a different clone. If the commit is missing,
+the automatic copy cannot be verified, or you want a separate destination,
+run `hbox collect demo --into ./review` with a **new** directory. For later
+transfers into that copy, run `hbox collect demo` inside it without `--into`.
+
 Sandboxes started with `--empty` have no base commit and cannot use `collect`.
 
 ## Command reference
@@ -389,7 +405,7 @@ Sandboxes started with `--empty` have no base commit and cannot use `collect`.
 | `hbox status name` | Show the sandbox phase, available exit code and failure details on `Error`, or named terminal states on `Ready`. |
 | `hbox attach name` | Open the sandbox device in Sheprd. |
 | `hbox shell name` | Connect to a persistent Bash separate from the GUI shell. Detach with Ctrl+backslash. |
-| `hbox collect [name] [--into dir]` | Import commits and uncommitted work here or into a new repository. |
+| `hbox collect [name] [--into dir]` | Import work here, into a private session copy outside Git, or into a new directory with `--into`. |
 | `hbox destroy [name]` | Type the name to confirm deletion of the device, sandbox, and disk. |
 
 ## Troubleshooting
