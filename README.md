@@ -193,7 +193,7 @@ Existing sandboxes keep their image and limits.
 | Desktop | Linux, Git, coreutils (including `stat`), skopeo, `herdr-core` and GNU `env`. Opening a device also requires Sheprd and OpenSSH. |
 | OpenShell | CLI and exactly one registered gateway profile, active and using HTTPS with mutual TLS (mTLS) in workspace `default` |
 | Authentication | A `codex-chatgpt` provider with a separately authorized ChatGPT session and your account UUID |
-| Sandbox | Access to [the Codex image](https://github.com/zewelor/docker-images/tree/main/codex) at `ghcr.io/zewelor/codex:latest` and support for the [sandbox policy](cmd/hbox/policy.yaml) |
+| Sandbox | Access to [the Codex image](https://github.com/users/zewelor/packages/container/package/codex) at `ghcr.io/zewelor/codex:latest` and support for the [sandbox policy](cmd/hbox/policy.yaml) |
 
 The sandbox image supplies Git, Bash, Node.js (for login), Codex and Herdr
 Core (`hc`). Optional name completion needs Zsh and GNU `timeout` on the desktop.
