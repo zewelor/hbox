@@ -37,6 +37,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,9 +52,23 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/hbox" ./cmd/hbox
           "$RUNNER_TEMP/hbox" --help
-          tar -czf hbox-linux-amd64.tar.gz -C cmd/hbox prepare-auth.sh.LICENSE -C "$RUNNER_TEMP" hbox
+          tar -czf hbox-linux-amd64.tar.gz \
+            -C "$RUNNER_TEMP" hbox \
+            -C "$GITHUB_WORKSPACE/cmd/hbox" prepare-auth.sh.LICENSE \
+            -C "$GITHUB_WORKSPACE/.zshrc.d" hbox.zsh
           sha256sum hbox-linux-amd64.tar.gz > SHA256SUMS
+      - name: Sign Packslip and attest the archive
+        id: packslip
+        uses: jdx/packslip@9c99dc0dc4b5607684826dfbb1ffbb1cb27f2041 # v1.12.1
+        with:
+          artifacts: hbox-linux-amd64.tar.gz
+          bin: hbox
+          resources: completion/zsh=archive:hbox.zsh
+          upload: false
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes hbox-linux-amd64.tar.gz SHA256SUMS
+          BUNDLE: ${{ steps.packslip.outputs.bundle }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            hbox-linux-amd64.tar.gz SHA256SUMS "$BUNDLE"

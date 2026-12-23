@@ -53,4 +53,8 @@ _hbox() {
     _values 'destination' --into
   fi
 }
-zpcompdef _hbox hbox
+if (( $+functions[zpcompdef] )); then
+  zpcompdef _hbox hbox
+else
+  compdef _hbox hbox
+fi

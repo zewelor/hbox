@@ -199,6 +199,15 @@ sha256sum -c SHA256SUMS &&
 
 For a first installation, run `install -D -m 755 hbox ~/bin/hbox`.
 
+For releases with a signed [Packslip](https://packslip.dev/) bundle
+(`packslip.sigstore.json`), you can instead install the same Linux x86-64
+build with [mise](https://mise.jdx.dev/):
+
+```sh
+mise use -g packslip:github.com/zewelor/hbox@latest
+hbox --help
+```
+
 Alternatively, build with the Go version in [go.mod](go.mod) or newer.
 For a first installation with `~/bin` on your `PATH`, run from a clean checkout:
 
@@ -214,11 +223,19 @@ checkout intact for rollback and use the update procedure below.
 <details>
 <summary>Optional Zsh completion</summary>
 
-Source [the completion script](.zshrc.d/hbox.zsh) after `compinit` in
-`~/.zshrc`. Adjust the checkout path or copy just that script to a stable location.
+For the Packslip install, run the following command and follow the printed
+instructions for adding the completion directory to `fpath` before `compinit`:
+
+```sh
+mise completion zsh --tool hbox --install
+```
+
+For a manual install, copy `hbox.zsh` from the extracted archive or
+[the checkout](.zshrc.d/hbox.zsh) to a stable location. Source it after
+`compinit` in `~/.zshrc`, adjusting the path as needed. The script uses
+Zinit's `zpcompdef` when available and standard Zsh `compdef` otherwise.
 
 ```zsh
-(( $+functions[zpcompdef] )) || zpcompdef() { compdef "$@" }
 source ~/personal/hbox/.zshrc.d/hbox.zsh
 ```
 
@@ -228,6 +245,9 @@ completion contacts the gateway.
 </details>
 
 ### 3. Update or roll back
+
+For mise, replace `latest` in the install command with the desired Packslip
+version to switch releases. The following steps apply to manual installs.
 
 After verifying and extracting the release, run `install -m 755 hbox ~/bin/hbox.new`.
 If building from source, run this instead from a clean checkout of the desired revision:
