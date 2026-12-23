@@ -2,7 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    "helpers:pinGitHubActionDigests",
+    "github>zewelor/renovate-config//presets/github-actions",
     "github>zewelor/renovate-config//presets/go"
   ]
 }
