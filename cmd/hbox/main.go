@@ -19,13 +19,14 @@ import (
 const newSessionHelp = `New session options for hbox and hbox spawn:
   -m, --task TEXT  Give Codex an initial prompt. Use --task=TEXT for a leading dash.
   -d, --detach     Run the task once with codex exec without opening Sheprd.
+  --dirty          Send the whole local Git worktree including non-ignored new files. Check files and history for secrets.
   --size SIZE      S (0.5 CPU, 1 GiB), M (1 CPU, 2 GiB, default), L (2 CPU, 8 GiB).
   --image REF      Use a compatible registry image by tag or digest (default: ` + defaultImage + `).`
 
 const usage = `usage: hbox [options] | hbox COMMAND [options]
 
 In a local Git worktree, run hbox to send HEAD and open Codex in Sheprd.
-Run hbox again without options to reconnect without uploading. Only committed
+Run hbox again without options to reconnect without uploading. By default only committed
 history is sent, including deleted files. Staged, unstaged and untracked changes stay local.
 
 ` + newSessionHelp + `
@@ -161,6 +162,8 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			names = true
 		case !end && action == "spawn" && option(arg, "--empty"):
 			spawn.empty = true
+		case !end && canStart && arg == "--dirty":
+			spawn.dirty = true
 		case !end && canStart && (flag == "-m" || flag == "--task"):
 			spawn.task = value(spawn.task)
 		case !end && canStart && (arg == "-d" || arg == "--detach"):
@@ -202,6 +205,9 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 	// codex exec treats a lone dash as a request to read stdin.
 	if spawn.detach && (spawn.task == "" || spawn.task == "-") {
 		usageError("--detach requires -m or --task with explicit text")
+	}
+	if spawn.dirty && (spawn.empty || spawn.repo != "") {
+		usageError("--dirty requires a local project")
 	}
 	if repo := spawn.repo; repo != "" {
 		if spawn.empty {
@@ -268,6 +274,8 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			return fmt.Errorf("no session for this worktree. Check hbox list and use hbox %s NAME", action)
 		case match == "":
 			action = "spawn"
+		case action == "" && spawn.dirty:
+			return fmt.Errorf("%s already exists. Nothing uploaded. Run hbox to return or hbox spawn NEW-NAME --dirty for a new session", match)
 		case action == "" && len(args) > 0:
 			return fmt.Errorf("%s already exists. -m/--task, --detach, --size and --image require a new session. "+
 				"Run hbox to return or hbox spawn NEW-NAME to start another", match)
@@ -340,7 +348,7 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 		}
 		return nil
 	case "destroy":
-		return gw.destroy(name, box.ID)
+		return gw.destroy(name, box)
 	default:
 		if err := gw.connect(name, action != "shell", spawn); err != nil {
 			return err
@@ -422,6 +430,9 @@ func (gw gateway) transfer(action, name string, box sandboxInfo, spawn spawnOpti
 		box, err = gw.spawn(ctx, name, spawn)
 	} else {
 		err = gw.collect(ctx, name, box.Labels["hbox-base"], into, overrides)
+		if err == nil && box.Labels["hbox-dirty"] == "true" {
+			fmt.Fprintln(os.Stderr, "A merge can include your local snapshot. To integrate only agent work, select commits after the snapshot.")
+		}
 	}
 	if term.Err() != nil {
 		return box, errTerminated
@@ -441,7 +452,12 @@ func (gw gateway) transfer(action, name string, box sandboxInfo, spawn spawnOpti
 	return box, err
 }
 
-func (gw gateway) destroy(name, id string) error {
+func (gw gateway) destroy(name string, target sandboxInfo) error {
+	id := target.ID
+	dirty := target.Labels["hbox-dirty"] == "true"
+	if dirty {
+		fmt.Println("Run destroy from the original repository to remove its local snapshot ref. Review refs will remain.")
+	}
 	fmt.Printf("Delete %s on %s and its entire disk? Type %s to confirm: ", name, gw, name)
 	answer, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil && answer == "" {
@@ -473,7 +489,28 @@ func (gw gateway) destroy(name, id string) error {
 	if err := check(); err != nil {
 		return err
 	}
-	return execute(gw.sandbox(context.Background(), "delete", name))
+	if err := execute(gw.sandbox(context.Background(), "delete", name)); err != nil {
+		return err
+	}
+	if dirty {
+		base := target.Labels["hbox-base"]
+		if !commitID.MatchString(base) {
+			return errors.New("sandbox deleted but invalid snapshot ID prevents ref cleanup")
+		}
+		ref := "refs/hbox-base/" + name
+		var local spawnOptions
+		err := local.local()
+		if err == nil && target.Labels["hbox-project"] != "" && local.key != target.Labels["hbox-project"] {
+			err = errors.New("different worktree")
+		}
+		if err == nil {
+			err = deleteSnapshot(ref, base)
+		}
+		if err != nil {
+			return fmt.Errorf("sandbox deleted. In the original repository check the snapshot ref and run git update-ref --no-deref -d %s %s: %w", ref, base, err)
+		}
+	}
+	return nil
 }
 
 func reportCleanup(err error) {

@@ -7,6 +7,7 @@ _hbox() {
     '(-m --task)--task=[Give Codex an initial prompt]:task'
     '(-d --detach)-d[Run the task once without opening Sheprd]'
     '(-d --detach)--detach[Run the task once without opening Sheprd]'
+    '(--empty)--dirty[Include changes and non-ignored new files from the entire Git worktree]'
     '--size=[Select CPU and RAM limits]:size:(S M L)'
     '--image=[Use a compatible sandbox image]:registry image'
   )
@@ -33,7 +34,7 @@ _hbox() {
     local positional=''
     [[ $PREFIX == -* ]] && positional='()'
     _arguments "${start_opts[@]}" \
-      '--empty[Skip the project upload]' \
+      '(--dirty)--empty[Skip the project upload]' \
       "1:owner/repo, Git URL or sandbox name:$positional" \
       "2:sandbox name:$positional"
   elif [[ $words[2] == collect && $words[CURRENT-1] == --into ]]; then

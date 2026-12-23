@@ -42,10 +42,13 @@ for cmd in $commands_to_test; do
 done
 check s s
 check --ta --task
-check --d --detach
+check --d --d
+check --de --detach
+check --di --dirty
 check --im --image
 check --si --size
 check 'spawn --em' 'spawn --empty'
+check 'spawn --di' 'spawn --dirty'
 check 'spawn --si' 'spawn --size'
 check 'list --n' 'list --names'
 check 'collect --i' 'collect --into'
