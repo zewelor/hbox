@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -21,8 +22,8 @@ const defaultImage = "ghcr.io/zewelor/codex:latest"
 
 type spawnOptions struct {
 	repo, image, size, task string
-	root, key               string
-	empty, detach           bool
+	root, key, gitDir       string
+	empty, detach, dirty    bool
 }
 
 var sizes = map[string]struct{ cpu, memory string }{
@@ -77,6 +78,9 @@ func accountID() (string, error) {
 func (s *spawnOptions) local() error {
 	paths, err := command("git", "rev-parse", "--show-toplevel", "--absolute-git-dir").Output()
 	if err != nil {
+		if s.dirty {
+			return fmt.Errorf("--dirty requires a local Git worktree. To start without files use hbox spawn --empty NAME (no collect): %w", err)
+		}
 		return fmt.Errorf("open a local Git worktree or use hbox spawn REPO NAME: %w", err)
 	}
 	root, dir, ok := strings.Cut(strings.TrimSuffix(string(paths), "\n"), "\n")
@@ -84,6 +88,13 @@ func (s *spawnOptions) local() error {
 		return errors.New("cannot identify the Git worktree")
 	}
 	s.root = root
+	if s.dirty {
+		// Keep temporary files outside the paths visited by git add -A.
+		s.gitDir = dir
+		if err := command("git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}").Run(); err != nil {
+			return fmt.Errorf("--dirty needs a valid HEAD. In a new repository, make your first commit before starting: %w", err)
+		}
+	}
 	if s.empty {
 		return nil
 	}
@@ -143,16 +154,93 @@ git cat-file -e 'HEAD^{commit}'
 	return nil
 }
 
+// Seed from the live index so add -A respects ignored files removed with
+// git rm --cached. Git scans the whole worktree even from a subdirectory.
+func prepareSnapshot(ctx context.Context, opts spawnOptions, tmp string, bundle *exec.Cmd) (string, error) {
+	git := func(args ...string) *exec.Cmd { return commandContext(ctx, "git", args...) }
+	// Outside the sparse selection add -A can retain staged data even
+	// when the file has since been replaced on disk.
+	sparse, err := output(git("config", "--bool", "--default=false", "core.sparseCheckout"))
+	if err != nil {
+		return "", err
+	}
+	if sparse == "true" {
+		return "", errors.New("--dirty requires a full worktree. A sparse checkout can hide changes on disk")
+	}
+	common, err := output(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+	if err != nil {
+		return "", err
+	}
+	// Git skips .git, but separate metadata inside the worktree can be
+	// staged as ordinary files, including config, logs and loose objects.
+	for _, dir := range []string{opts.gitDir, common} {
+		rel, err := filepath.Rel(opts.root, dir)
+		if err != nil {
+			return "", err
+		}
+		if filepath.IsLocal(rel) && rel != ".git" && !strings.HasPrefix(rel, ".git/") {
+			return "", fmt.Errorf("--dirty would include Git metadata inside the worktree at %q", dir)
+		}
+	}
+	head, err := output(git("rev-parse", "--verify", "HEAD"))
+	if err != nil {
+		return "", err
+	}
+	// Import only entries, never cached stat data or assume-unchanged flags
+	// that could substitute staged contents for the files on disk.
+	entries, err := git("--no-literal-pathspecs", "ls-files", "--stage", "--full-name", "-z", "--", ":/").Output()
+	if err != nil {
+		return "", fmt.Errorf("read Git index: %w", err)
+	}
+	indexed := func(args ...string) *exec.Cmd {
+		cmd := git(args...)
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"))
+		return cmd
+	}
+	seed := indexed("-c", "core.ignoreStat=false", "update-index", "-z", "--index-info")
+	seed.Stdin = bytes.NewReader(entries)
+	if err := execute(seed); err != nil {
+		return "", err
+	}
+	if err := execute(indexed("add", "-A")); err != nil {
+		return "", err
+	}
+	tree, err := output(indexed("write-tree"))
+	if err != nil {
+		return "", err
+	}
+	original, err := output(git("rev-parse", head+"^{tree}"))
+	if err != nil || tree == original {
+		return "", err
+	}
+	commit := git("commit-tree", tree, "-p", head, "-m", "hbox worktree snapshot")
+	commit.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hbox", "GIT_AUTHOR_EMAIL=hbox@hbox.invalid", "GIT_COMMITTER_NAME=hbox", "GIT_COMMITTER_EMAIL=hbox@hbox.invalid")
+	base, err := output(commit)
+	if err != nil {
+		return "", err
+	}
+	// Give bundle create a private detached HEAD sharing the source objects.
+	if err := os.WriteFile(filepath.Join(tmp, "HEAD"), []byte(base+"\n"), 0600); err != nil {
+		return "", err
+	}
+	bundle.Env = append(os.Environ(), "GIT_DIR="+tmp, "GIT_COMMON_DIR="+common)
+	return base, nil
+}
+
+func deleteSnapshot(ref, base string) error {
+	return execute(command("git", "update-ref", "--no-deref", "-d", ref, base))
+}
+
 func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sandboxInfo, error) {
 	var box sandboxInfo
-	tmp, err := os.MkdirTemp("", "hbox-*")
+	tmp, err := os.MkdirTemp(opts.gitDir, "hbox-*")
 	if err != nil {
 		return box, err
 	}
 	defer func() { reportCleanup(os.RemoveAll(tmp)) }()
 	bundle := filepath.Join(tmp, "project.bundle")
 	args := []string{"--name", name, "--label", label}
-	var base string
+	var base, snapshot, pin string
 	if !opts.empty {
 		var bare string
 		if opts.repo != "" {
@@ -180,17 +268,49 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 		if shallow != "false" {
 			return box, errors.New("shallow clones are unsupported. Project transfer requires a full SHA-1 repository")
 		}
-		if err := execute(git("bundle", "create", bundle, "HEAD")); err != nil {
+		create := git("bundle", "create", bundle, "HEAD")
+		if opts.dirty {
+			snapshot, err = prepareSnapshot(ctx, opts, tmp, create)
+			if err != nil {
+				return box, err
+			}
+		}
+		// Pin before packing. Only roll back while creation is certainly local.
+		if snapshot != "" {
+			pin = "refs/hbox-base/" + name
+			if err := execute(command("git", "update-ref", "--no-deref", pin, snapshot, "")); err != nil {
+				return box, fmt.Errorf("cannot reserve %s. Check hbox status %s before retrying or choose another name: %w", pin, name, err)
+			}
+			defer func() {
+				if pin != "" {
+					reportCleanup(deleteSnapshot(pin, snapshot))
+				}
+			}()
+		}
+		if err := execute(create); err != nil {
 			return box, err
 		}
 		base, err = bundleHead(git("bundle", "list-heads", bundle, "HEAD"))
 		if err != nil {
 			return box, err
 		}
+		if snapshot != "" {
+			if base != snapshot {
+				return box, errors.New("bundle HEAD does not match snapshot")
+			}
+			args = append(args, "--label", "hbox-dirty=true")
+			fmt.Printf("Sending snapshot %s of the entire worktree %q and its reachable history to %s on %s. Changes from HEAD:\n", base, opts.root, name, gw)
+			if err := execute(git("diff-tree", "--no-relative", "--no-commit-id", "-r", "--name-status", base+"^", base)); err != nil {
+				return box, err
+			}
+			fmt.Fprintln(os.Stderr, "Local changes include non-ignored new files. Files and history may contain secrets.")
+		}
 		if opts.repo == "" {
-			fmt.Printf("Sending %q HEAD %s and all reachable history (including deleted files) to %s on %s.\n",
-				opts.root, base, name, gw)
-			fmt.Fprintln(os.Stderr, "Upload excludes local changes (staged, unstaged and untracked).")
+			if snapshot == "" {
+				fmt.Printf("Sending %q HEAD %s and all reachable history (including deleted files) to %s on %s.\n",
+					opts.root, base, name, gw)
+				fmt.Fprintln(os.Stderr, "Upload excludes local changes (staged, unstaged and untracked).")
+			}
 			if opts.key != "" {
 				args = append(args, "--label", "hbox-project="+opts.key)
 			} else {
@@ -221,7 +341,22 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 		"--env", "SQLITE_TMPDIR=/tmp", "--env-from", "CODEX_ACCOUNT_ID", "--policy", path, "--", "/usr/bin/sleep", "infinity")
 	cmd := gw.sandbox(ctx, "create", args...)
 	cmd.Env = append(os.Environ(), "CODEX_ACCOUNT_ID="+id)
-	if err := execute(cmd); err != nil {
+	err = execute(cmd)
+	// A failed create may still have reached the gateway.
+	if pin != "" && cmd.Process != nil {
+		if err != nil && ctx.Err() == nil {
+			// A different base under this name confirms a collision.
+			existing, lookupErr := gw.managed(ctx, name)
+			if lookupErr == nil && (existing.Labels["hbox-base"] != snapshot ||
+				(opts.key != "" && existing.Labels["hbox-project"] != "" && existing.Labels["hbox-project"] != opts.key)) {
+				return box, err
+			}
+			err = fmt.Errorf("creation uncertain. Check hbox status %s before retrying: %w", name, err)
+		}
+		fmt.Printf("Keeping snapshot %s at %s until destroy.\n", snapshot, pin)
+		pin = ""
+	}
+	if err != nil {
 		return box, err
 	}
 	box, err = gw.managed(ctx, name)

@@ -11,7 +11,8 @@ full history. Shallow clones are unsupported.
 > [!WARNING]
 > **Use a disposable test repository.** The first launch sends the full history
 > reachable from `HEAD`, including deleted files and any previously committed
-> secrets. Staged, unstaged and untracked changes stay local.
+> secrets. Staged, unstaged and untracked changes stay local by default.
+> With `--dirty`, check your files for secrets too. There is no secret scan.
 
 ```sh
 hbox                # Start Codex in Sheprd
@@ -69,12 +70,12 @@ have verified the result. [Deletion](#try-a-round-trip) requires confirmation.
 
 | Step | On your laptop | In the sandbox |
 | --- | --- | --- |
-| **Spawn** | Pack `HEAD` into a Git bundle. Open a dedicated Sheprd device unless detached. | Check out branch `work` in `/sandbox/work`. Start Codex and, for interactive sessions, Bash. |
+| **Spawn** | Pack `HEAD` or the requested snapshot into a Git bundle. Open a dedicated Sheprd device unless detached. | Check out branch `work` in `/sandbox/work`. Start Codex and, for interactive sessions, Bash. |
 | **Attach** | Select the device and focus the Codex tab. | Reuse the live terminal or start a fresh process if it exited. |
 | **Collect** | Import commits under `refs/hbox/<name>/<commit>` and print a review command. | Export new commits from a clean working tree. |
 
 Your local branch, index, and working files stay in place. Local remotes,
-uncommitted edits, untracked files, submodule repositories, and external Git LFS
+submodule repositories, and external Git LFS
 objects stay behind. A new Codex process does not automatically resume a conversation.
 
 hbox starts interactive sessions with `codex --no-daemon --approve-for-me`.
@@ -87,6 +88,39 @@ New sandboxes use the [embedded policy](cmd/hbox/policy.yaml). Only the executab
 `/opt/codex/bin/codex` in the selected image gets access for experiment lookups
 and read-only downloads from OpenAI and GitHub. Commands such as curl still
 need separate approval. Updating hbox leaves existing sandbox policies unchanged.
+
+### Start with local changes
+
+Use `hbox --dirty` or `hbox spawn demo --dirty` for a new local session.
+You need at least one commit. From a subdirectory this still includes the
+**entire worktree**, including sibling directories. Check for secrets first.
+hbox prints the snapshot ID and changed paths before upload and continues
+without waiting for confirmation. Use a full worktree. Sparse checkouts and
+separate Git metadata within the worktree outside `.git` are unsupported. This option cannot be combined with a remote
+repository or `--empty`.
+
+hbox runs `git add -A` on a temporary index seeded with your tracked paths
+for the whole worktree.
+Git includes tracked edits, deletions and non-ignored new files, with the usual
+Git filters. The version on disk wins over staged content. Ignoring a file
+that Git still tracks does not exclude it. Avoid editing during transfer.
+
+If the resulting tree differs from `HEAD`, the bundle starts the clean
+`work` branch at one snapshot commit whose parent is your original `HEAD`.
+Otherwise the base stays at `HEAD`. Commit the agent's work before collecting.
+The printed diff starts at the uploaded base, so it shows only agent changes.
+A normal merge can bring the snapshot into your history. Cherry-pick only
+commits after the base or apply a patch from `git diff --binary BASE TIP`,
+using the two revisions printed by `hbox collect`.
+
+Run `hbox destroy demo` in the original repository. The local ref
+`refs/hbox-base/demo` keeps the snapshot reachable through garbage collection
+until confirmed deletion. Review refs under `refs/hbox/demo/` remain.
+If setup failed or was interrupted, check `hbox status demo` before retrying.
+Reconnecting does not repeat the upload. If you have
+confirmed the sandbox is absent and the ref belongs to that attempt, run
+`git update-ref --no-deref -d refs/hbox-base/demo SNAPSHOT_SHA` in the
+original repository with the exact snapshot ID printed at launch.
 
 ### How hbox chooses a sandbox
 
@@ -107,7 +141,7 @@ before running `hbox attach NAME`, `hbox collect NAME` or `hbox destroy NAME`.
 
 ### Start with a task
 
-`hbox` and `hbox spawn` accept `-m` or `--task`, `-d` or `--detach`, `--size` and `--image`
+`hbox` and `hbox spawn` accept `-m` or `--task`, `-d` or `--detach`, `--dirty`, `--size` and `--image`
 only for a new session. Run `hbox` without options to return, or use
 `hbox spawn demo --task "Fix the failing tests and commit the change."`
 to start a separate interactive session. For text beginning with a dash,
@@ -334,7 +368,7 @@ Sandboxes started with `--empty` have no base commit and cannot use `collect`.
 | Command | Purpose |
 | --- | --- |
 | `hbox [options]` | Start or return to the local worktree session. Use options only on first launch. |
-| `hbox spawn [options] [name]` | Send HEAD from the current Git worktree. See `hbox spawn --help` for task, size and image options. |
+| `hbox spawn [options] [name]` | Send HEAD or use `--dirty` for a local snapshot. See `hbox spawn --help` for task, size and image options. |
 | `hbox spawn [options] repo [name]` | Start from GitHub shorthand, HTTPS or SSH. |
 | `hbox spawn [options] --empty [name]` | Start without uploading a project. Supply a name outside a Git checkout. |
 | `hbox list [--names]` | List sandboxes managed by hbox. |
