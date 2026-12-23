@@ -21,7 +21,9 @@ _hbox() {
       'destroy:Confirm deletion by name (name optional for one worktree session)'
     )
     if (( CURRENT == 2 )); then
-      _describe 'hbox starts or returns to this worktree in Sheprd' subcommands
+      # Let _arguments add flags on empty input, but keep a successful command match.
+      _describe 'hbox starts or returns to this worktree in Sheprd' subcommands &&
+        [[ -n $PREFIX ]] && return 0
     fi
     _arguments "${start_opts[@]}"
   elif [[ $words[2] == spawn ]]; then

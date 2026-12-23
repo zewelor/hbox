@@ -368,8 +368,8 @@ replace a gateway, check for old local entries before reusing a sandbox name.
 
 ## Development
 
-Run these required offline checks on Linux with Go, Git, Bash, coreutils, golangci-lint and `flock` from
-util-linux. The tests use temporary homes and Git repositories, and simulate
+Run these required offline checks on Linux with Go, Git, Bash, coreutils, golangci-lint, Zsh,
+`flock` and `script` from util-linux. The tests use temporary homes and Git repositories, and simulate
 OpenShell, skopeo, Herdr and Sheprd. They require no gateway or credentials.
 Use the golangci-lint release pinned in [Verify](.github/workflows/verify.yaml).
 With mise, run `mise x golangci-lint@VERSION -- golangci-lint run` with that
@@ -387,6 +387,11 @@ selection, worktree collisions and terminal reconnection. Concrete command
 sequences cover the small set of session transitions and verify the exact
 message arguments. A separate state model, generated inputs or formal proof
 would add maintenance without testing the real Git and CLI boundaries.
+
+The Zsh test runs Tab in a real line editor without executing the buffer.
+It checks every unique prefix of the seven subcommands. This small, finite
+set is cheaper to enumerate than to sample randomly. Update the list in
+[`completion.zsh`](cmd/hbox/testdata/completion.zsh) when adding commands.
 
 Before switching an existing installation, compare both versions on a disposable
 repository and sandbox. Check login, device selection, Bash signals and detach,
