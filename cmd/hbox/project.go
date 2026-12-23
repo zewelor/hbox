@@ -133,7 +133,22 @@ func (gw gateway) projectName(key string) (string, error) {
 	return names, nil
 }
 
-func (gw gateway) verifyProject(name string, box sandboxInfo, key string) error {
+// Setup removes the uploaded bundle only after checkout and configuration.
+// Pin the checkout so Git cannot discover a parent repository instead.
+const verifyCheckout = `
+if [[ -e /sandbox/project.bundle ]]; then
+    echo "Sandbox setup is incomplete." >&2
+    exit 1
+fi
+cd -P /sandbox/work
+export GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD"
+if ! head=$(git rev-parse --verify 'HEAD^{commit}') || ! git cat-file -e "$1^{commit}"; then
+    echo "Cannot verify sandbox checkout. Check HEAD and the uploaded base." >&2
+    exit 1
+fi
+`
+
+func (gw gateway) verifyProject(action, name string, box sandboxInfo, key string) error {
 	if box.ID == "" || box.Phase != "Ready" {
 		return errors.New("sandbox is not ready or has no ID")
 	}
@@ -141,13 +156,11 @@ func (gw gateway) verifyProject(name string, box sandboxInfo, key string) error 
 	if box.Labels["hbox-project"] != key || !commitID.MatchString(base) {
 		return errors.New("cannot verify sandbox project")
 	}
-	// Setup removes the uploaded bundle only after checkout and configuration.
-	cmd := gw.remote(context.Background(), name, "bash", "-ec", `
-test ! -e /sandbox/project.bundle
-export GIT_DIR=/sandbox/work/.git
-git cat-file -e "$1^{commit}"
-git cat-file -e 'HEAD^{commit}'
-`, "verify", base)
+	// Collect runs the same check in the transfer's single remote command.
+	if action == "collect" {
+		return nil
+	}
+	cmd := gw.remote(context.Background(), name, "bash", "-ec", verifyCheckout, "verify", base)
 	if err := execute(cmd); err != nil {
 		return fmt.Errorf("cannot verify sandbox checkout: %w", err)
 	}
@@ -425,18 +438,57 @@ func (gw gateway) collect(ctx context.Context, name, base, into string, override
 		return err
 	}
 	defer func() { reportCleanup(os.Remove(f.Name())) }()
-	cmd := gw.remote(ctx, name, "bash", "-ec", `
-cd /sandbox/work
-changes=$(git status --porcelain --untracked-files=normal)
-if [[ -n $changes ]]; then
-    echo "Commit or clean the sandbox changes before collecting." >&2
+	cmd := gw.remote(ctx, name, "bash", "-ec", verifyCheckout+`
+set -o pipefail
+sparse=$(git config --bool --default=false core.sparseCheckout)
+if [[ $sparse == true ]]; then
+    echo "Cannot collect from a sparse checkout." >&2
     exit 1
 fi
-tip=$(git rev-parse HEAD)
-if [[ $tip == "$1" ]]; then
-    echo "No new commits to collect." >&2
+original=$(git rev-parse "$head^{tree}")
+gitdir=$(git rev-parse --absolute-git-dir)
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+# Like --dirty, never let add -A stage Git metadata as project files.
+for dir in "$gitdir" "$common"; do
+    case "$dir" in
+        "$PWD/.git"|"$PWD/.git/"*) ;;
+        "$PWD"|"$PWD/"*)
+            echo "Cannot collect Git metadata inside the worktree outside .git." >&2
+            exit 1;;
+    esac
+done
+tmp=$(mktemp -d "$common/hbox-XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+
+# As for --dirty, preserve tracked paths without trusting cached file data.
+git ls-files --stage -z | GIT_INDEX_FILE="$tmp/index" git -c core.ignoreStat=false update-index -z --index-info
+export GIT_INDEX_FILE="$tmp/index"
+staged=$(git write-tree)
+git add -A
+tree=$(git write-tree)
+if [[ $staged != "$original" && $staged != "$tree" ]]; then
+    echo "Collect uses files on disk. Check staged changes in the sandbox before deleting it." >&2
+fi
+baseTree=$(git rev-parse "$1^{tree}")
+if [[ $tree == "$baseTree" ]]; then
+    if ! git merge-base --is-ancestor "$1" "$head"; then
+        echo "git merge-base failed to verify sandbox history." >&2
+        exit 1
+    fi
+    echo "No changes to collect." >&2
     exit 1
 fi
+if [[ $tree != "$original" ]]; then
+    # Stable identity and date make retries of the same snapshot reuse its ref.
+    date=$(git log -1 --format=%ct "$head")
+    export GIT_AUTHOR_DATE="@$date +0000" GIT_COMMITTER_DATE="@$date +0000"
+    export GIT_AUTHOR_NAME=hbox GIT_COMMITTER_NAME=hbox
+    export GIT_AUTHOR_EMAIL=hbox@hbox.invalid GIT_COMMITTER_EMAIL=hbox@hbox.invalid
+    head=$(git commit-tree "$tree" -p "$head" -m "hbox worktree snapshot")
+fi
+# Give bundle create a private detached HEAD, leaving the agent's refs alone.
+echo "$head" > "$tmp/HEAD"
+export GIT_DIR="$tmp" GIT_COMMON_DIR="$common"
 if [[ "$2" == true ]]; then
     git bundle create - HEAD
 else

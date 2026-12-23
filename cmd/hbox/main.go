@@ -34,7 +34,7 @@ history is sent, including deleted files. Staged, unstaged and untracked changes
   list [--names]                     List managed sandboxes
   spawn [options] [repo] [name]      Start a new local or remote project
   spawn [options] --empty [name]     Skip project transfer
-  collect [name] [--into dir]        Import commits here or into a new directory
+  collect [name] [--into dir]        Import commits and uncommitted work for review
   attach name                        Select the Sheprd device
   shell name                         Attach to persistent Bash
   status name                        Show sandbox and terminal state
@@ -142,10 +142,12 @@ name defaults to the repository name or local Git root name.
 
 ` + newSessionHelp + `
 
-  hbox spawn owner/repo demo --size M --detach --task "Fix the tests and commit the change."`)
+  hbox spawn owner/repo demo --size M --detach --task "Fix the tests."`)
 			case "collect":
 				fmt.Println(`usage: hbox collect [name] [--into dir]
 
+Collect commits and uncommitted work from disk, including deletions and
+non-ignored new files. Review against the uploaded base. Wait for edits to finish.
 Omit name for this worktree's only session.
 --into  Create a new repository at the base commit.`)
 			case "destroy":
@@ -294,7 +296,7 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			return err
 		}
 		if infer {
-			if err := gw.verifyProject(name, box, spawn.key); err != nil {
+			if err := gw.verifyProject(action, name, box, spawn.key); err != nil {
 				return fmt.Errorf("%s: %w. Inspect with hbox status %s or hbox shell %s", name, err, name, name)
 			}
 		}

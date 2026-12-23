@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Use when asked to work on the current repository in an OpenShell sandbox, delegate a task through hbox, resume an hbox task, collect its commits for local review, or help with detaching or cleaning up an existing hbox session (hbox or OpenShell?). For how-to questions, read this skill and advise without running any checks or commands. Exclude OpenShell setup, troubleshooting and sessions created outside hbox.
+description: Use when asked to work on the current repository in an OpenShell sandbox, delegate a task through hbox, resume an hbox task, collect its work for local review, or help with detaching or cleaning up an existing hbox session (hbox or OpenShell?). For how-to questions, read this skill and advise without running any checks or commands. Exclude OpenShell setup, troubleshooting and sessions created outside hbox.
 ---
 
 # Delegate to hbox
@@ -17,9 +17,9 @@ help or gateway checks. For cleanup questions, explain the steps below and stop.
   If ambiguous, stop and ask which name.
   Never guess or run bare `hbox` (it can create a session).
 - Wait for work to finish. In `hbox shell NAME`, check
-  `git -C /sandbox/work status`. Have intended changes committed there
-  and save anything else needed separately. Collection transfers commits
-  only. Deletion permanently loses unsaved work, including untracked files.
+  `git -C /sandbox/work status`. Collection uses files on disk. Save any
+  needed staged-only versions and ignored files separately before deletion.
+  Deletion permanently loses unsaved work.
 - Explain **Collect and review** below, including the local commands,
   failure stops and deletion conditions. Explicit consent must name the
   sandbox and cover its entire disk.
@@ -39,8 +39,7 @@ On failure or missing features, stop and point to
 For an existing session or uncertain delivery, never spawn or resend.
 If the target is unclear, ask which listed sandbox to inspect.
 For a detached task, follow **Monitor**. For interactive work, go to
-**Collect and review** once the work is finished and committed and the
-sandbox worktree is clean. Interactive Codex can stay open.
+**Collect and review** once edits have stopped. Interactive Codex can stay open.
 
 For a new task, check `command -v herdr-core` before upload. If missing,
 stop and point to setup. Record the worktree root and HEAD commit. Inspect
@@ -62,8 +61,10 @@ Run `hbox spawn NAME --detach --task=TEXT` once. Pass one safely quoted,
 secret-free argument with the scope, constraints and expected tests.
 Record and share the uploaded base SHA (printed snapshot if created,
 otherwise launch HEAD).
-Ask Codex to report test commands and results, commit the intended changes
-in the sandbox and leave a clean tree without pushing. Include this instruction:
+Ask Codex to report test commands and results and leave intended changes
+on disk without pushing. If `hbox collect --help` lacks “uncommitted work”,
+ask Codex to commit the changes and leave a clean tree for that older CLI.
+Include this instruction:
 "If bwrap blocks a required command, request approval for that command
 through Codex's automatic reviewer. Respect a denial and report the blocker."
 
@@ -88,6 +89,10 @@ blocker, test status and recovery steps.
 
 - A session started with `--empty` has no base. Stop and keep the sandbox
   and disk. Even `collect --into` cannot recover its commits.
+- Collection preserves commits and snapshots pending edits, deletions and
+  non-ignored new files. Disk versions win over staged ones. If the CLI
+  warns about staged changes, report the warning and keep the sandbox
+  until the user has accounted for any omitted versions.
 - In the original worktree, run `hbox collect NAME`.
 - Without a local clone (e.g. `hbox spawn org/projekt demo`), ask the user
   for a new, nonexistent directory if unspecified. Run
@@ -97,13 +102,16 @@ blocker, test status and recovery steps.
 
 ### Verify the result
 
-Limit collection advice to review. Each `collect` prints a diff command
+Limit collection advice to review. Each successful `collect` prints a diff command
 with the actual BASE and full ref. TIP in `refs/hbox/NAME/TIP` stands for
 the commit SHA, so use the exact ref printed for each transfer.
 
-- On `No new commits`, report that no ref was collected and stop.
-- For a dirty sandbox, inspect `git -C /sandbox/work status` via
-  `hbox shell NAME`. Have pending work committed there before retrying collection.
+- On `No changes` or the older `No new commits`, report that no ref was
+  collected and stop. Keep the sandbox and disk.
+- If collection rejects Git metadata inside the worktree, keep the sandbox
+  and report the layout issue. Do not move or delete Git files to retry.
+- If an older CLI requires a clean sandbox, inspect `git -C /sandbox/work status`
+  via `hbox shell NAME`. Have pending work committed there before retrying.
 - On success, compare BASE with the launch commit when known
   (snapshot if created, otherwise launch HEAD). Use the
   printed Git prefix (including `-C NEW_DIR` for `--into`) for all checks

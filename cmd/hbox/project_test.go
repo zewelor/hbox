@@ -2,16 +2,16 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
-func git(t *testing.T, dir string, args ...string) string {
+func git(t *fixture, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
+	cmd := t.command(dir, "git", args...)
 	b, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, b)
@@ -19,14 +19,16 @@ func git(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(b))
 }
 
-func TestProjectRoundTrip(t *testing.T) {
-	home := setup(t)
+func TestProjectRoundTrip(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	home := t.home
 	work := home + "/sandbox/work"
-	if err := os.Mkdir("sandbox", 0700); err != nil {
+	if err := os.Mkdir(t.path("sandbox"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	git(t, ".", "init", "-q", "-b", "main", "Demo")
-	t.Chdir("Demo")
+	t.dir = t.path("Demo")
 	git(t, ".", "remote", "add", "origin", "https://example.invalid/private")
 	git(t, ".", "config", "user.name", "Test")
 	git(t, ".", "config", "user.email", "test@example.org")
@@ -52,24 +54,11 @@ func TestProjectRoundTrip(t *testing.T) {
 	absent(t, work+"/.env")
 	check(t, git(t, work, "remote"), "")
 	_, stderr = cli(t, "", 1, "collect", "demo")
-	contains(t, stderr, "No new commits")
+	contains(t, stderr, "No changes")
 	excludes(t, stderr, "port-forward")
 	put(t, work+"/tracked", "agent")
 	git(t, work, "commit", "-qam", "result")
 	tip := git(t, work, "rev-parse", "HEAD")
-	put(t, work+"/tracked", "unfinished")
-	_, stderr = cli(t, "", 1, "collect", "demo")
-	contains(t, stderr, "Commit or clean")
-	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
-	git(t, work, "restore", "tracked")
-	git(t, work, "config", "status.showUntrackedFiles", "no")
-	put(t, work+"/unfinished.go", "unfinished")
-	_, stderr = cli(t, "", 1, "collect", "demo")
-	contains(t, stderr, "Commit or clean")
-	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
-	if err := os.Remove(work + "/unfinished.go"); err != nil {
-		t.Fatal(err)
-	}
 	ref := "refs/hbox/demo/" + tip
 	for range 2 {
 		out, _ := cli(t, "", 0, "collect", "demo")
@@ -89,9 +78,335 @@ func TestProjectRoundTrip(t *testing.T) {
 	check(t, read(t, ".env"), "private")
 }
 
-func TestEmptySpawn(t *testing.T) {
-	setup(t)
-	t.Setenv("CODEX_ACCOUNT_ID", "")
+func TestCollectWorktree(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
+	work := home + "/sandbox/work"
+	put(t, "tracked", "base")
+	put(t, "removed", "old")
+	put(t, ".env", "historical")
+	git(t, ".", "add", ".")
+	git(t, ".", "commit", "-qm", "start")
+	base := git(t, ".", "rev-parse", "HEAD")
+	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+
+	put(t, "tracked", "later")
+	git(t, ".", "commit", "-qam", "local")
+	local := git(t, ".", "rev-parse", "HEAD")
+	put(t, "tracked", "local staged")
+	git(t, ".", "add", "tracked")
+	put(t, "tracked", "local disk")
+	index := read(t, ".git/index")
+
+	git(t, work, "rm", "--cached", ".env")
+	put(t, work+"/.git/info/exclude", ".env\ntracked\n")
+	put(t, work+"/.env", "private")
+	put(t, work+"/tracked", "agent staged")
+	git(t, work, "add", "tracked")
+	git(t, work, "update-index", "--assume-unchanged", "tracked")
+	put(t, work+"/tracked", "agent disk")
+	put(t, work+"/new file", "new")
+	if err := os.Remove(work + "/removed"); err != nil {
+		t.Fatal(err)
+	}
+	remoteIndex := read(t, work+"/.git/index")
+	t.env["TRUNCATE_BUNDLE"] = "1"
+	_, stderr := cli(t, "", 1, "collect", "demo")
+	contains(t, stderr, "git bundle failed")
+	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
+	t.env["TRUNCATE_BUNDLE"] = ""
+	out, msg := cli(t, "", 0, "collect", "demo")
+	contains(t, msg, "staged")
+	ref := git(t, ".", "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
+	check(t, out, "Review with: git diff "+base+" "+ref+"\n")
+	check(t, git(t, ".", "rev-parse", ref+"^"), base)
+	check(t, git(t, ".", "ls-tree", "--name-only", ref), "new file\ntracked")
+	check(t, git(t, ".", "show", ref+":tracked"), "agent disk")
+	check(t, git(t, ".", "show", ref+":new file"), "new")
+	t.env["GIT_AUTHOR_DATE"] = "2001-01-01T00:00:00Z"
+	t.env["GIT_COMMITTER_DATE"] = "2001-01-01T00:00:00Z"
+	put(t, home+"/calls", "")
+	again, _ := cli(t, "", 0, "collect")
+	check(t, again, out)
+	if n := strings.Count(read(t, home+"/calls"), "openshell sandbox exec "); n != 1 {
+		t.Fatalf("collect used %d sandbox exec calls, want 1", n)
+	}
+	check(t, git(t, ".", "symbolic-ref", "HEAD"), "refs/heads/main")
+	check(t, git(t, ".", "rev-parse", "HEAD"), local)
+	check(t, read(t, ".git/index"), index)
+	check(t, read(t, "tracked"), "local disk")
+	check(t, git(t, work, "symbolic-ref", "HEAD"), "refs/heads/work")
+	check(t, git(t, work, "rev-parse", "HEAD"), base)
+	check(t, read(t, work+"/.git/index"), remoteIndex)
+	check(t, read(t, work+"/tracked"), "agent disk")
+	check(t, read(t, work+"/.env"), "private")
+	check(t, read(t, work+"/new file"), "new")
+	absent(t, work+"/removed")
+}
+
+func TestCollectDisk(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
+	work := home + "/sandbox/work"
+	names := [3]string{"a", "b", "new file"}
+	// The empty string denotes an absent path.
+	base := [3]string{"base", "base", ""}
+	write := func(root string, files [3]string) {
+		for i, name := range names {
+			path := t.path(filepath.Join(root, name))
+			if files[i] != "" {
+				put(t, path, files[i])
+			} else if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		}
+	}
+	write(".", base)
+	git(t, ".", "add", "-A")
+	git(t, ".", "commit", "-qm", "start")
+	head := git(t, ".", "rev-parse", "HEAD")
+	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	// Compute expected blob IDs from known contents, independent of the sandbox index.
+	blobs := map[string]string{"base": git(t, ".", "hash-object", "a")}
+	for _, name := range names {
+		put(t, "a", "edited "+name)
+		blobs["edited "+name] = git(t, ".", "hash-object", "a")
+	}
+	put(t, "a", "local staged")
+	git(t, ".", "add", "a")
+	local := [3]string{"local disk", "base", ""}
+	write(".", local)
+	index := read(t, ".git/index")
+	// Only the unstaged reference run is shared. Every generated index goes
+	// through collect, even when another trial had the same files on disk.
+	unstaged := make(map[[3]string]string)
+	rapid.Check(test, func(rt *rapid.T) {
+		var staged, disk [3]string
+		for i, name := range names {
+			disk[i] = rapid.SampledFrom([]string{base[i], "", "edited " + name}).Draw(rt, "disk "+name)
+			staged[i] = rapid.SampledFrom([]string{base[i], disk[i], "", "staged " + name}).Draw(rt, "index "+name)
+		}
+		write(work, staged)
+		git(t, work, "add", "-A")
+		write(work, disk)
+
+		collect := func() string {
+			remoteIndex := read(t, work+"/.git/index")
+			cmd := cliCommand(t, "collect", "demo")
+			b, err := cmd.CombinedOutput()
+			out := string(b)
+			if git(t, ".", "rev-parse", "HEAD") != head || git(t, work, "rev-parse", "HEAD") != head ||
+				read(t, ".git/index") != index || read(t, work+"/.git/index") != remoteIndex {
+				rt.Fatal("collect changed HEAD or index")
+			}
+			for root, files := range map[string][3]string{".": local, work: disk} {
+				for i, name := range names {
+					data, err := os.ReadFile(t.path(filepath.Join(root, name)))
+					if files[i] == "" && os.IsNotExist(err) {
+						continue
+					}
+					if err != nil || files[i] == "" || string(data) != files[i] {
+						rt.Fatalf("collect changed %s/%s", root, name)
+					}
+				}
+			}
+			if disk == base {
+				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || !strings.Contains(out, "No changes") || strings.Contains(out, "Review with:") {
+					rt.Fatalf("unchanged disk: %v %s", err, b)
+				}
+				return ""
+			}
+			_, ref, ok := strings.Cut(out, "Review with: git diff "+head+" ")
+			if err != nil || !ok {
+				rt.Fatalf("collect: %v %s", err, b)
+			}
+			return strings.TrimSpace(ref)
+		}
+		ref := collect()
+		if _, ok := unstaged[disk]; !ok {
+			git(t, work, "read-tree", "HEAD")
+			unstaged[disk] = collect()
+		}
+		if ref != unstaged[disk] {
+			rt.Fatalf("staging changed the result: %q vs %q", ref, unstaged[disk])
+		}
+		if disk == base {
+			return
+		}
+		var want []string
+		for i, name := range names {
+			if disk[i] != "" {
+				want = append(want, blobs[disk[i]]+" "+name)
+			}
+		}
+		got := git(t, ".", "ls-tree", "-r", "--format=%(objectname) %(path)", ref)
+		if got != strings.Join(want, "\n") {
+			rt.Fatalf("got %q, want %q", got, want)
+		}
+	})
+	t.Logf("%d distinct unstaged comparisons", len(unstaged))
+}
+
+func TestCollectOnlyDeletion(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
+	put(t, "removed", "old")
+	git(t, ".", "add", "removed")
+	git(t, ".", "commit", "-qm", "start")
+	base := git(t, ".", "rev-parse", "HEAD")
+	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	if err := os.Remove(home + "/sandbox/work/removed"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := cli(t, "", 0, "collect", "demo")
+	ref := git(t, ".", "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
+	check(t, out, "Review with: git diff "+base+" "+ref+"\n")
+	check(t, git(t, ".", "diff", "--name-status", base, ref), "D\tremoved")
+	check(t, read(t, "removed"), "old")
+}
+
+func TestCollectNoChanges(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
+	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	work := home + "/sandbox/work"
+	git(t, work, "commit", "--allow-empty", "-qm", "empty")
+	put(t, work+"/only-index", "pending")
+	git(t, work, "add", "only-index")
+	if err := os.Remove(work + "/only-index"); err != nil {
+		t.Fatal(err)
+	}
+	index := read(t, work+"/.git/index")
+	_, msg := cli(t, "", 1, "collect", "demo", "--into", "review")
+	contains(t, msg, "staged", "No changes")
+	absent(t, "review")
+	check(t, read(t, work+"/.git/index"), index)
+	check(t, git(t, work, "show", ":only-index"), "pending")
+}
+
+func TestCollectRevertedOnDisk(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	work := t.home + "/sandbox/work"
+	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	put(t, work+"/result", "agent")
+	git(t, work, "add", "result")
+	git(t, work, "commit", "-qm", "result")
+	if err := os.Remove(work + "/result"); err != nil {
+		t.Fatal(err)
+	}
+	out, msg := cli(t, "", 1, "collect", "demo")
+	contains(t, msg, "No changes")
+	check(t, out, "")
+	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
+}
+
+func TestCollectSeparateGitDir(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	work := t.home + "/sandbox/work"
+	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	git(t, work, "init", "-q", "--separate-git-dir=internals")
+	head := git(t, work, "rev-parse", "HEAD")
+	config := read(t, work+"/internals/config")
+	index := read(t, work+"/internals/index")
+	for _, args := range [][]string{{"collect"}, {"collect", "demo", "--into", "review"}} {
+		out, msg := cli(t, "", 1, args...)
+		contains(t, msg, "Git metadata")
+		check(t, out, "")
+		check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
+		absent(t, "review")
+		check(t, git(t, work, "rev-parse", "HEAD"), head)
+		check(t, read(t, work+"/internals/config"), config)
+		check(t, read(t, work+"/internals/index"), index)
+	}
+	// A gitfile pointing outside the worktree is safe to collect.
+	git(t, work, "init", "-q", "--separate-git-dir=../external")
+	put(t, work+"/result", "agent")
+	cli(t, "", 0, "collect")
+	ref := git(t, ".", "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
+	check(t, git(t, ".", "ls-tree", "--name-only", ref), "result")
+}
+
+func TestCollectMissingCheckout(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	work := t.home + "/sandbox/work"
+	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	// Git discovery would otherwise collect the parent repository.
+	if err := os.Rename(work+"/.git", t.home+"/sandbox/.git"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, work+"/pending", "work")
+	_, msg := cli(t, "", 1, "collect", "demo")
+	contains(t, msg, "checkout")
+	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
+}
+
+func TestCollectRequiresCommitBase(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	// A tree object has a valid ID and can be compared, but cannot be the launch commit.
+	put(t, t.home+"/base", git(t, ".", "rev-parse", "HEAD^{tree}"))
+	_, msg := cli(t, "", 1, "collect", "--into", "review")
+	contains(t, msg, "checkout")
+	excludes(t, msg, "No changes")
+	absent(t, "review")
+}
+
+func TestCollectSparseAndUnmerged(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
+	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	work := home + "/sandbox/work"
+	put(t, work+"/file", "pending")
+	git(t, work, "sparse-checkout", "init", "--cone")
+	_, msg := cli(t, "", 1, "collect")
+	contains(t, msg, "sparse checkout")
+	git(t, work, "sparse-checkout", "disable")
+	git(t, work, "add", "file")
+	git(t, work, "commit", "-qm", "one")
+	git(t, work, "switch", "-qc", "other", "HEAD^")
+	put(t, work+"/file", "other")
+	git(t, work, "add", "file")
+	git(t, work, "commit", "-qm", "two")
+	if err := t.command(".", "git", "-C", work, "merge", "work").Run(); err == nil {
+		t.Fatal("expected a merge conflict")
+	}
+	index := read(t, work+"/.git/index")
+	_, msg = cli(t, "", 1, "collect")
+	contains(t, msg, "unmerged")
+	check(t, read(t, work+"/.git/index"), index)
+	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
+}
+
+func TestCollectIncompleteSetup(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
+	put(t, "file", "base")
+	git(t, ".", "add", "file")
+	git(t, ".", "commit", "-qm", "base")
+	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	put(t, home+"/sandbox/project.bundle", "unfinished")
+	if err := os.Remove(home + "/sandbox/work/file"); err != nil {
+		t.Fatal(err)
+	}
+	_, msg := cli(t, "", 1, "collect", "demo")
+	contains(t, msg, "setup")
+	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
+}
+
+func TestEmptySpawn(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	t.env["CODEX_ACCOUNT_ID"] = ""
 	put(t, "config/openshell/hbox-account-id", "0000000000004000800000000000000A\n")
 	tool(t, "openshell", `
 case "$2" in
@@ -113,31 +428,35 @@ esac`)
 	excludes(t, read(t, "calls"), "hbox-base", "sandbox upload", "herdr-core machine")
 }
 
-func TestInvalidProject(t *testing.T) {
-	setup(t)
+func TestInvalidProject(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
 	git(t, ".", "init", "-q", "--object-format=sha256")
 	_, stderr := cli(t, "", 1, "spawn", "demo")
 	contains(t, stderr, "SHA-1")
 	excludes(t, read(t, "calls"), "sandbox create")
 	for _, base := range []string{"", "HEAD", "--help"} {
-		t.Setenv("BOX", `{"labels":{"managed-by":"hbox","hbox-base":"`+base+`"}}`)
+		t.env["BOX"] = `{"labels":{"managed-by":"hbox","hbox-base":"` + base + `"}}`
 		cli(t, "", 1, "collect", "demo")
 	}
 	excludes(t, read(t, "calls"), "sandbox exec")
 }
 
-func TestShallowProject(t *testing.T) {
-	home := localSession(t)
+func TestShallowProject(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
 	git(t, ".", "commit", "-qm", "second", "--allow-empty")
 	git(t, ".", "clone", "-q", "--depth=1", "file://"+home+"/Demo", home+"/shallow")
-	t.Chdir(home + "/shallow")
+	t.dir = t.path(home + "/shallow")
 	_, stderr := cli(t, "", 1, "--detach", "-m", "hello")
 	contains(t, stderr, "shallow clone", "full SHA-1")
 	excludes(t, read(t, home+"/calls"), "sandbox create")
 }
 
-func TestSpawnChecksDestination(t *testing.T) {
-	setup(t)
+func TestSpawnChecksDestination(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
 	git(t, ".", "init", "-q")
 	git(t, ".", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base", "--allow-empty")
 	base := git(t, ".", "rev-parse", "HEAD")
@@ -151,9 +470,10 @@ esac`)
 		{"missing base", "one", ""},
 		{"different base", "one", strings.Repeat("a", 40)},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(test *testing.T) {
+			t := t.subtest(test)
 			put(t, "calls", "")
-			t.Setenv("BOX", `{"id":"`+tc.id+`","labels":{"managed-by":"hbox","hbox-base":"`+tc.base+`"}}`)
+			t.env["BOX"] = `{"id":"` + tc.id + `","labels":{"managed-by":"hbox","hbox-base":"` + tc.base + `"}}`
 			_, stderr := cli(t, "", 1, "spawn", "demo")
 			contains(t, read(t, "calls"), "sandbox get")
 			excludes(t, read(t, "calls"), "sandbox upload", "sandbox exec")
@@ -162,7 +482,8 @@ esac`)
 	}
 }
 
-func TestInterruptedTransfer(t *testing.T) {
+func TestInterruptedTransfer(test *testing.T) {
+	test.Parallel()
 	for _, tc := range []struct {
 		stage, signal string
 		code          int
@@ -172,15 +493,16 @@ func TestInterruptedTransfer(t *testing.T) {
 		{"exec", "INT", 130},
 		{"upload", "TERM", 143},
 	} {
-		t.Run(tc.stage+"/"+tc.signal, func(t *testing.T) {
-			setup(t)
+		test.Run(tc.stage+"/"+tc.signal, func(test *testing.T) {
+			test.Parallel()
+			t := setup(test)
 			tmp := t.TempDir()
-			t.Setenv("TMPDIR", tmp)
+			t.env["TMPDIR"] = tmp
 			git(t, ".", "init", "-q", "-b", "main")
 			git(t, ".", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base", "--allow-empty")
-			t.Setenv("BASE", git(t, ".", "rev-parse", "HEAD"))
-			t.Setenv("STAGE", tc.stage)
-			t.Setenv("SIGNAL", tc.signal)
+			t.env["BASE"] = git(t, ".", "rev-parse", "HEAD")
+			t.env["STAGE"] = tc.stage
+			t.env["SIGNAL"] = tc.signal
 			// Interrupt just hbox so the launcher must stop and reap the child.
 			const interrupt = `
 echo "$$" > child
@@ -219,7 +541,7 @@ esac
 				check(t, git(t, ".", "for-each-ref", "refs/hbox-base"), "")
 			}
 			excludes(t, stderr, "port-forward")
-			if paths, err := filepath.Glob(".git/hbox-*"); err != nil || len(paths) != 0 {
+			if paths, err := filepath.Glob(t.path(".git/hbox-*")); err != nil || len(paths) != 0 {
 				t.Fatalf("temporary snapshot paths %v: %v", paths, err)
 			}
 			files, err := os.ReadDir(tmp)
@@ -238,7 +560,7 @@ esac
 	}
 }
 
-func projectGateway(t *testing.T) {
+func projectGateway(t *fixture) {
 	t.Helper()
 	// Run the real sandbox scripts against temporary directories, without a gateway.
 	tool(t, "openshell", `
@@ -246,11 +568,11 @@ case "$2" in
  list)
    [[ "$*" == *"--selector hbox-project="* ]]
    [[ -f "$HOME/name" ]] || exit 0
-   if [[ "$*" == *"hbox-project=$(cat "$HOME/project")"* ]]; then
+   if [[ "$*" == *"hbox-project=$(<"$HOME/project")"* ]]; then
      cat "$HOME/name"
    fi;;
  create)
-   if [[ -f "$HOME/name" && "$8" == "$(cat "$HOME/name")" ]]; then
+   if [[ -f "$HOME/name" && "$8" == "$(<"$HOME/name")" ]]; then
      echo "$8 already exists" >&2
      exit 1
    fi
@@ -260,8 +582,12 @@ case "$2" in
      hbox-base=*) echo "${arg#*=}" > "$HOME/base";;
      hbox-project=*) echo "${arg#*=}" > "$HOME/project";;
    esac; done;;
- get) printf '{"id":"`+uid+`","phase":"Ready","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s","hbox-dirty":"%s"}}' \
-        "$(cat "$HOME/base")" "$(cat "$HOME/project" 2>/dev/null || :)" "$(cat "$HOME/dirty" 2>/dev/null || :)";;
+ get)
+   project= dirty=
+   if [[ -f "$HOME/project" ]]; then project=$(<"$HOME/project"); fi
+   if [[ -f "$HOME/dirty" ]]; then dirty=$(<"$HOME/dirty"); fi
+   printf '{"id":"`+uid+`","phase":"Ready","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s","hbox-dirty":"%s"}}' \
+        "$(<"$HOME/base")" "$project" "$dirty";;
  ssh-config) `+sshConfig+`;;
  delete) exit "${DELETE_STATUS:-0}";;
  upload) cp "${9}" "$HOME${10}";;
@@ -276,13 +602,20 @@ case "$2" in
        else echo '{"terminals":[{"name":"codex"},{"name":"shell"}]}'; fi
        exit 0;;
    esac
-   exec "${@//\/sandbox\//"$HOME"/sandbox/}";;
+   set -- "${@//\/sandbox\//"$HOME"/sandbox/}"
+   if [[ -n ${TRUNCATE_BUNDLE:-} ]]; then
+     "$@" | head -c -20
+     exit
+   fi
+   exec "$@";;
  *) exit 99;;
 esac`)
 }
 
-func TestRemoteProject(t *testing.T) {
-	home := setup(t)
+func TestRemoteProject(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	home := t.home
 	projectGateway(t)
 	git(t, ".", "init", "-q", "-b", "main", "source")
 	put(t, "source/file", "original")
@@ -292,12 +625,12 @@ func TestRemoteProject(t *testing.T) {
 	git(t, "source", "add", "file", ".gitattributes", "asset")
 	git(t, "source", "-c", "user.name=Test", "-c", "user.email=t@example.org", "commit", "-qm", "base")
 	base := git(t, "source", "rev-parse", "HEAD")
-	t.Setenv("GIT_CONFIG_GLOBAL", home+"/.gitconfig")
+	t.env["GIT_CONFIG_GLOBAL"] = home + "/.gitconfig"
 	git(t, ".", "config", "--global", "url.file://"+home+"/source.insteadOf", "https://github.com/org/demo.git")
 	git(t, ".", "config", "--global", "safe.bareRepository", "explicit")
-	t.Setenv("TMPDIR", ".")
-	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
-	if err := os.Mkdir("sandbox", 0700); err != nil {
+	t.env["TMPDIR"] = "."
+	t.env["GIT_ALLOW_PROTOCOL"] = "file"
+	if err := os.Mkdir(t.path("sandbox"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	tool(t, "herdr-core", `case "$*" in
@@ -325,26 +658,28 @@ git commit -qam result`)
 	git(t, ".", "config", "--global", "filter.lfs.smudge", "lfs-smudge")
 	git(t, ".", "config", "--global", "filter.lfs.clean", "cat")
 	git(t, ".", "config", "--global", "filter.lfs.required", "true")
-	t.Setenv("GIT_LFS_SKIP_SMUDGE", "0")
+	t.env["GIT_LFS_SKIP_SMUDGE"] = "0"
+	git(t, work, "config", "status.showUntrackedFiles", "no")
+	put(t, work+"/extra", "pending")
 	const dest = "agent's review"
-	t.Setenv("GIT_DIR", home+"/source/.git")
-	t.Setenv("GIT_WORK_TREE", home+"/source")
+	t.env["GIT_DIR"] = home + "/source/.git"
+	t.env["GIT_WORK_TREE"] = home + "/source"
 	out, _ := cli(t, "", 0, "collect", "demo", "--into", dest)
-	diff, err := exec.Command("bash", "-ec", strings.TrimPrefix(out, "Review with: ")).CombinedOutput()
+	diff, err := t.command(".", "bash", "-ec", strings.TrimPrefix(out, "Review with: ")).CombinedOutput()
 	if err != nil {
 		t.Fatalf("review command failed: %v: %s", err, diff)
 	}
-	contains(t, string(diff), "-original", "+changed")
+	contains(t, string(diff), "-original", "+changed", "+pending")
 	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE"} {
-		if err := os.Unsetenv(key); err != nil {
-			t.Fatal(err)
-		}
+		delete(t.env, key)
 	}
 	check(t, git(t, "source", "branch", "--show-current"), "main")
 	check(t, git(t, dest, "rev-parse", "HEAD"), base)
 	check(t, read(t, dest+"/file"), "original")
 	check(t, read(t, dest+"/asset"), pointer)
-	check(t, git(t, dest, "show", "refs/hbox/demo/"+tip+":file"), "changed")
+	ref := git(t, dest, "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
+	check(t, git(t, dest, "rev-parse", ref+"^"), tip)
+	check(t, git(t, dest, "show", ref+":file"), "changed")
 	check(t, git(t, dest, "status", "--porcelain"), "")
 	git(t, work, "switch", "-q", "--orphan", "other")
 	git(t, work, "commit", "-qm", "unrelated", "--allow-empty")
@@ -352,37 +687,39 @@ git commit -qam result`)
 	absent(t, "rejected")
 }
 
-func TestRemoteArguments(t *testing.T) {
-	setup(t)
+func TestRemoteArguments(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
 	cli(t, "", 2, "spawn", "--empty", "org/demo")
 	cli(t, "", 2, "spawn", "https://user:token@example.org/demo.git")
 	cli(t, "", 2, "collect", "demo", "--into")
 	check(t, read(t, "calls"), "")
-	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	t.env["GIT_ALLOW_PROTOCOL"] = "file"
 	_, stderr := cli(t, "", 1, "spawn", "git@example.org:demo.git")
 	contains(t, stderr, "git clone failed")
 }
 
-func localSession(t *testing.T) string {
-	t.Helper()
-	setupGUI(t)
+func localSession(test *testing.T) *fixture {
+	test.Helper()
+	t := setupGUI(test)
 	tool(t, "stat", `echo "42:$BIRTH"`)
-	t.Setenv("BIRTH", "2026-01-01 10:00:00.000000001 +0000")
-	home := os.Getenv("HOME")
+	t.env["BIRTH"] = "2026-01-01 10:00:00.000000001 +0000"
 	projectGateway(t)
-	if err := os.Mkdir("sandbox", 0700); err != nil {
+	if err := os.Mkdir(t.path("sandbox"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	git(t, ".", "init", "-q", "-b", "main", "Demo")
-	t.Chdir("Demo")
+	t.dir = t.path("Demo")
 	git(t, ".", "config", "user.name", "Test")
 	git(t, ".", "config", "user.email", "test@example.org")
 	git(t, ".", "commit", "-qm", "base", "--allow-empty")
-	return home
+	return t
 }
 
-func TestLocalSession(t *testing.T) {
-	home := localSession(t)
+func TestLocalSession(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
 	work := home + "/sandbox/work"
 	put(t, "local", "private")
 	const task = "--help 'review'\n$(touch injected)  "
@@ -394,8 +731,8 @@ func TestLocalSession(t *testing.T) {
 	put(t, work+"/result", "pending")
 	git(t, ".", "commit", "-qm", "later", "--allow-empty")
 	put(t, "sub/file", "file")
-	t.Chdir("sub")
-	t.Setenv("MODE", "disappears")
+	t.dir = t.path("sub")
+	t.env["MODE"] = "disappears"
 	put(t, home+"/calls", "")
 	cli(t, "", 0)
 	check(t, read(t, work+"/result"), "pending")
@@ -403,7 +740,7 @@ func TestLocalSession(t *testing.T) {
 	contains(t, stderr, "-m", "demo")
 	calls := read(t, home+"/calls")
 	contains(t, calls, "sheprd tab focus")
-	excludes(t, calls, "skopeo", "sandbox create", "upload", "herdr-core run", "do not repeat")
+	excludes(t, calls, "skopeo", "sandbox create", "openshell sandbox upload ", "herdr-core run", "do not repeat")
 	git(t, work, "add", "result")
 	git(t, work, "commit", "-qm", "result")
 	tip := git(t, work, "rev-parse", "HEAD")
@@ -416,8 +753,10 @@ func TestLocalSession(t *testing.T) {
 	contains(t, read(t, home+"/calls"), "sandbox delete")
 }
 
-func TestProjectIdentity(t *testing.T) {
-	home := localSession(t)
+func TestProjectIdentity(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
 	// A replacement clone can have the same paths, inode and commits.
 	cli(t, "", 0, "spawn", "demo")
 	put(t, home+"/calls", "")
@@ -427,25 +766,27 @@ func TestProjectIdentity(t *testing.T) {
 		} else {
 			git(t, ".", "worktree", "add", "-q", "--detach", home+"/"+path)
 		}
-		t.Chdir(home + "/" + path)
+		t.dir = t.path(home + "/" + path)
 		_, stderr := cli(t, "", 1)
 		contains(t, stderr, "demo already exists")
 		_, stderr = cli(t, "", 1, "--detach", "-m", "wrong project")
 		contains(t, stderr, "demo already exists")
 		cli(t, "", 1, "collect")
 		cli(t, "demo\n", 1, "destroy")
-		t.Chdir(home + "/Demo")
+		t.dir = t.path(home + "/Demo")
 	}
-	t.Setenv("BIRTH", "2026-01-01 10:00:00.000000002 +0000")
+	t.env["BIRTH"] = "2026-01-01 10:00:00.000000002 +0000"
 	cli(t, "demo\n", 1, "destroy")
 	calls := read(t, home+"/calls")
 	contains(t, calls, "sandbox create")
 	excludes(t, calls, "sandbox upload", "sandbox exec", "sandbox delete", "sheprd host", "herdr-core", "wrong project")
 }
 
-func TestLookupFailure(t *testing.T) {
-	home := localSession(t)
-	for _, test := range []struct{ name, script string }{
+func TestLookupFailure(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
+	for _, tc := range []struct{ name, script string }{
 		{"unavailable", "exit 7"},
 		{"unexpected output", "echo 'not a name'"},
 		{"multiple", "printf 'one\\ntwo\\n'"},
@@ -453,9 +794,10 @@ func TestLookupFailure(t *testing.T) {
 		{"unmanaged", `if [[ $2 == list ]]; then echo demo; else echo '{"labels":{}}'; fi`},
 		{"no identity", `if [[ $2 == list ]]; then echo demo; else echo "$BOX"; fi`},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(tc.name, func(test *testing.T) {
+			t := t.subtest(test)
 			put(t, home+"/calls", "")
-			tool(t, "openshell", test.script)
+			tool(t, "openshell", tc.script)
 			cli(t, "", 1)
 			cli(t, "", 1, "collect")
 			cli(t, "demo\n", 1, "destroy")
@@ -464,8 +806,10 @@ func TestLookupFailure(t *testing.T) {
 	}
 }
 
-func TestSessionRecovery(t *testing.T) {
-	home := localSession(t)
+func TestSessionRecovery(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
 	// The server may have received the message before the client lost contact.
 	tool(t, "herdr-core", `case "$1" in
  machine) echo '{"machines":[]}';;
@@ -484,6 +828,8 @@ esac`)
 	git(t, home+"/sandbox/work", "commit", "--amend", "--allow-empty", "-qm", "amended")
 	_, stderr = cli(t, "", 1, "collect")
 	contains(t, stderr, "git merge-base failed")
+	excludes(t, stderr, "No changes")
+	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
 	out, stderr = cli(t, "no\n", 1, "destroy")
 	contains(t, out, "Type chosen")
 	contains(t, stderr, "cancelled")
@@ -493,14 +839,18 @@ esac`)
 	put(t, home+"/calls", "")
 	_, stderr = cli(t, "", 1)
 	contains(t, stderr, "hbox shell chosen")
-	cli(t, "", 1, "collect")
+	_, stderr = cli(t, "", 1, "collect")
+	contains(t, stderr, "setup")
+	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
 	cli(t, "chosen\n", 1, "destroy")
-	excludes(t, read(t, home+"/calls"), "sandbox create", "sandbox delete", "sheprd", "herdr-core", "bundle create")
+	excludes(t, read(t, home+"/calls"), "sandbox create", "sandbox delete", "sheprd", "herdr-core")
 }
 
-func TestUnknownBirthTime(t *testing.T) {
-	home := localSession(t)
-	t.Setenv("BIRTH", "-")
+func TestUnknownBirthTime(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
+	t.env["BIRTH"] = "-"
 	_, stderr := cli(t, "", 1)
 	contains(t, stderr, "hbox spawn")
 	excludes(t, read(t, home+"/calls"), "sandbox create")
@@ -508,11 +858,13 @@ func TestUnknownBirthTime(t *testing.T) {
 	absent(t, home+"/project")
 }
 
-func TestProjectName(t *testing.T) {
-	home := localSession(t)
+func TestProjectName(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
 	dir := strings.Repeat("a", 20)
 	git(t, ".", "worktree", "add", "-q", "--detach", home+"/"+dir)
-	t.Chdir(home + "/" + dir)
+	t.dir = t.path(home + "/" + dir)
 	cli(t, "", 0, "--detach", "-m", "inspect")
 	name := strings.TrimSpace(read(t, home+"/name"))
 	if !strings.HasPrefix(name, "project-") || len(name) > 19 {
@@ -521,8 +873,10 @@ func TestProjectName(t *testing.T) {
 	cli(t, "", 0, "status", name)
 }
 
-func TestLocalDetached(t *testing.T) {
-	home := localSession(t)
+func TestLocalDetached(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
 	const task = "fix 'this'\n$(touch injected)"
 	const image = "registry.example.org:5000/team/codex"
 	pinned := image + "@sha256:" + strings.Repeat("b", 64)
@@ -536,7 +890,7 @@ func TestLocalDetached(t *testing.T) {
 	excludes(t, calls, "sheprd", "ssh-config", "herdr-core send", "--name shell")
 	absent(t, home+"/.ssh/config")
 
-	t.Setenv("MODE", "finished")
+	t.env["MODE"] = "finished"
 	out, _ = cli(t, "", 0, "status", "demo")
 	contains(t, out, "codex finished (exit 0)", "shell missing")
 	put(t, home+"/calls", "")
@@ -550,18 +904,22 @@ func TestLocalDetached(t *testing.T) {
 	excludes(t, read(t, home+"/calls"), "sandbox create", "sandbox exec", "upload", "skopeo", "sheprd", "herdr-core")
 
 	work := home + "/sandbox/work"
-	git(t, work, "commit", "-qm", "result", "--allow-empty")
+	put(t, work+"/result", "agent")
+	git(t, work, "add", "result")
+	git(t, work, "commit", "-qm", "result")
 	tip := git(t, work, "rev-parse", "HEAD")
 	cli(t, "", 0, "collect")
 	check(t, git(t, ".", "rev-parse", "refs/hbox/demo/"+tip), tip)
 	cli(t, "", 0)
 	calls = read(t, home+"/calls")
 	contains(t, calls, "codex --no-daemon --approve-for-me\n", "sheprd tab focus")
-	excludes(t, calls, task, "sandbox create", "upload", "skopeo", "codex --no-daemon exec")
+	excludes(t, calls, task, "sandbox create", "openshell sandbox upload ", "skopeo", "codex --no-daemon exec")
 }
 
-func TestDestroyDetached(t *testing.T) {
-	home := localSession(t)
+func TestDestroyDetached(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
 	put(t, home+"/.ssh/shared", originalSSH)
 	if err := os.Symlink("shared", home+"/"+config); err != nil {
 		t.Fatal(err)
@@ -574,8 +932,10 @@ func TestDestroyDetached(t *testing.T) {
 	absent(t, home+"/"+catalog)
 }
 
-func TestDirtyProject(t *testing.T) {
-	home := localSession(t)
+func TestDirtyProject(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
 	work := home + "/sandbox/work"
 	put(t, ".env", "historical")
 	put(t, "removed", "old")
@@ -592,17 +952,17 @@ func TestDirtyProject(t *testing.T) {
 	git(t, ".", "add", "tracked")
 	git(t, ".", "update-index", "--assume-unchanged", "tracked")
 	put(t, "tracked", "disk")
-	if err := os.Remove("removed"); err != nil {
+	if err := os.Remove(t.path("removed")); err != nil {
 		t.Fatal(err)
 	}
 	put(t, "sub/new", "\x00\xff")
-	if err := os.Chmod("sub/new", 0755); err != nil {
+	if err := os.Chmod(t.path("sub/new"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	index := read(t, ".git/index")
-	t.Setenv("TMPDIR", home+"/Demo")
-	t.Setenv("GIT_LITERAL_PATHSPECS", "1")
-	t.Chdir("sub")
+	t.env["TMPDIR"] = home + "/Demo"
+	t.env["GIT_LITERAL_PATHSPECS"] = "1"
+	t.dir = t.path("sub")
 	out, stderr := cli(t, "", 0, "--dirty", "-d", "-m", "inspect")
 	contains(t, stderr, "secrets")
 	contains(t, out, "snapshot", home+"/Demo", "sub/new", "removed")
@@ -621,22 +981,26 @@ func TestDirtyProject(t *testing.T) {
 	put(t, work+"/result", "agent")
 	git(t, work, "add", "result")
 	git(t, work, "commit", "-qm", "result")
-	ref := "refs/hbox/demo/" + git(t, work, "rev-parse", "HEAD")
+	tip := git(t, work, "rev-parse", "HEAD")
+	put(t, work+"/tracked", "updated")
+	var ref string
 	for range 2 {
 		out, msg := cli(t, "", 0, "collect")
 		contains(t, msg, "merge", "snapshot")
+		ref = git(t, ".", "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
+		check(t, git(t, ".", "rev-parse", ref+"^"), tip)
 		check(t, out, "Review with: git diff "+base+" "+ref+"\n")
-		check(t, git(t, ".", "diff", "--name-only", base, ref), "result")
+		check(t, git(t, ".", "diff", "--name-only", base, ref), "result\ntracked")
 	}
 	cli(t, "no\n", 1, "destroy")
 	check(t, git(t, ".", "rev-parse", "refs/hbox-base/demo"), base)
-	t.Setenv("DELETE_STATUS", "7")
+	t.env["DELETE_STATUS"] = "7"
 	cli(t, "demo\n", 1, "destroy", "demo")
 	check(t, git(t, ".", "rev-parse", "refs/hbox-base/demo"), base)
-	t.Setenv("DELETE_STATUS", "0")
+	t.env["DELETE_STATUS"] = "0"
 	cli(t, "demo\n", 0, "destroy", "demo")
 	check(t, git(t, ".", "for-each-ref", "refs/hbox-base"), "")
-	check(t, git(t, ".", "rev-parse", ref+"^"), base)
+	check(t, git(t, ".", "rev-parse", ref+"^^"), base)
 	check(t, git(t, ".", "rev-parse", "HEAD"), head)
 	check(t, git(t, ".", "symbolic-ref", "HEAD"), "refs/heads/main")
 	check(t, read(t, "../.git/index"), index)
@@ -645,8 +1009,10 @@ func TestDirtyProject(t *testing.T) {
 	absent(t, "../result")
 }
 
-func TestDirtyCleanAndCollision(t *testing.T) {
-	home := localSession(t)
+func TestDirtyCleanAndCollision(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
 	cli(t, "", 2, "spawn", "--dirty", "--empty")
 	cli(t, "", 2, "spawn", "--dirty", "owner/repo")
 	cli(t, "", 0, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
@@ -663,8 +1029,9 @@ func TestDirtyCleanAndCollision(t *testing.T) {
 	check(t, git(t, ".", "rev-parse", "refs/hbox-base/other"), git(t, ".", "rev-parse", "HEAD"))
 }
 
-func TestDirtyDestroyChangedRef(t *testing.T) {
-	localSession(t)
+func TestDirtyDestroyChangedRef(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
 	put(t, "file", "local")
 	cli(t, "", 0, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
 	git(t, ".", "update-ref", "refs/hbox-base/demo", "HEAD")
@@ -673,19 +1040,23 @@ func TestDirtyDestroyChangedRef(t *testing.T) {
 	check(t, git(t, ".", "rev-parse", "refs/hbox-base/demo"), git(t, ".", "rev-parse", "HEAD"))
 }
 
-func TestDirtyRequiresProject(t *testing.T) {
-	home := setup(t)
+func TestDirtyRequiresProject(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	home := t.home
 	_, msg := cli(t, "", 1, "--dirty")
 	contains(t, msg, "--dirty", "--empty NAME")
 	git(t, ".", "init", "-q", "-b", "main", "demo")
-	t.Chdir("demo")
+	t.dir = t.path("demo")
 	_, msg = cli(t, "", 1, "--dirty")
 	contains(t, msg, "first commit")
 	excludes(t, read(t, home+"/calls"), "openshell")
 }
 
-func TestDirtySeparateGitDir(t *testing.T) {
-	home := localSession(t)
+func TestDirtySeparateGitDir(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
 	git(t, ".", "init", "-q", "--separate-git-dir="+home+"/Demo/meta")
 	git(t, ".", "config", "probe.private", "synthetic")
 	_, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
@@ -693,8 +1064,9 @@ func TestDirtySeparateGitDir(t *testing.T) {
 	excludes(t, read(t, home+"/calls"), "sandbox create")
 }
 
-func TestDirtyUnknownCreation(t *testing.T) {
-	localSession(t)
+func TestDirtyUnknownCreation(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
 	put(t, "file", "change")
 	tool(t, "openshell", `case "$2" in create|get) exit 7;; *) exit 99;; esac`)
 	_, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
@@ -705,16 +1077,18 @@ func TestDirtyUnknownCreation(t *testing.T) {
 	check(t, git(t, ".", "rev-parse", "refs/hbox-base/demo"), base)
 }
 
-func TestDirtySameSnapshotInAnotherClone(t *testing.T) {
-	home := localSession(t)
-	t.Setenv("GIT_AUTHOR_DATE", "1797959643 +0100")
-	t.Setenv("GIT_COMMITTER_DATE", "1797959643 +0100")
+func TestDirtySameSnapshotInAnotherClone(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
+	t.env["GIT_AUTHOR_DATE"] = "1797959643 +0100"
+	t.env["GIT_COMMITTER_DATE"] = "1797959643 +0100"
 	git(t, ".", "clone", "-q", ".", "../second")
 	put(t, "file", "same")
 	cli(t, "", 0, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
 	ref := "refs/hbox-base/demo"
 	base := git(t, ".", "rev-parse", ref)
-	t.Chdir("../second")
+	t.dir = t.path("../second")
 	put(t, "file", "same")
 	out, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
 	contains(t, out, base)
@@ -727,8 +1101,10 @@ func TestDirtySameSnapshotInAnotherClone(t *testing.T) {
 	check(t, git(t, home+"/Demo", "rev-parse", ref), base)
 }
 
-func TestDirtySparseCheckout(t *testing.T) {
-	home := localSession(t)
+func TestDirtySparseCheckout(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	home := t.home
 	put(t, "hidden/file", "original")
 	put(t, "visible/file", "original")
 	git(t, ".", "add", ".")

@@ -1,6 +1,6 @@
 # hbox
 
-Run Codex in a remote [OpenShell](https://github.com/ai-openshell/openshell) sandbox, reconnect through Herdr, and bring commits back for local review.
+Run Codex in a remote [OpenShell](https://github.com/ai-openshell/openshell) sandbox, reconnect through Herdr, and bring work back for local review.
 
 **Experimental** · Linux desktop · Go binary · OpenShell
 
@@ -17,7 +17,7 @@ full history. Shallow clones are unsupported.
 ```sh
 hbox                # Start Codex in Sheprd
 hbox                # Return to the same sandbox without uploading again
-hbox collect        # Import committed work for review without switching branches
+hbox collect        # Import work for review without switching branches
 hbox destroy        # After review, type the sandbox name to confirm deletion
 ```
 
@@ -29,7 +29,7 @@ disconnected, run `hbox status NAME` and `hbox attach NAME`. Reconnecting never
 resends the prompt.
 
 To run without opening Sheprd, start with
-`hbox -d --size M -m "Fix the failing tests and commit the change."`
+`hbox -d --size M -m "Fix the failing tests."`
 and [check the task status](#start-with-a-task) before collecting.
 
 ## Delegate from local Codex
@@ -46,7 +46,7 @@ codex plugin add hbox@hbox
 
 Start a new Codex session in the disposable project you want to send.
 Only use history you can share with your gateway, including deleted files.
-Commit any edits needed for the task first.
+Commit required edits first or explicitly request [a local snapshot](#start-with-local-changes).
 
 ```text
 $hbox:delegate Fix the failing parser tests and show me the diff.
@@ -72,7 +72,7 @@ have verified the result. [Deletion](#try-a-round-trip) requires confirmation.
 | --- | --- | --- |
 | **Spawn** | Pack `HEAD` or the requested snapshot into a Git bundle. Open a dedicated Sheprd device unless detached. | Check out branch `work` in `/sandbox/work`. Start Codex and, for interactive sessions, Bash. |
 | **Attach** | Select the device and focus the Codex tab. | Reuse the live terminal or start a fresh process if it exited. |
-| **Collect** | Import commits under `refs/hbox/<name>/<commit>` and print a review command. | Export new commits from a clean working tree. |
+| **Collect** | Import commits under `refs/hbox/<name>/<commit>` and print a review command. | Include commits and uncommitted work on disk. |
 
 Your local branch, index, and working files stay in place. Local remotes,
 submodule repositories, and external Git LFS
@@ -107,7 +107,7 @@ that Git still tracks does not exclude it. Avoid editing during transfer.
 
 If the resulting tree differs from `HEAD`, the bundle starts the clean
 `work` branch at one snapshot commit whose parent is your original `HEAD`.
-Otherwise the base stays at `HEAD`. Commit the agent's work before collecting.
+Otherwise the base stays at `HEAD`.
 The printed diff starts at the uploaded base, so it shows only agent changes.
 A normal merge can bring the snapshot into your history. Cherry-pick only
 commits after the base or apply a patch from `git diff --binary BASE TIP`,
@@ -143,7 +143,7 @@ before running `hbox attach NAME`, `hbox collect NAME` or `hbox destroy NAME`.
 
 `hbox` and `hbox spawn` accept `-m` or `--task`, `-d` or `--detach`, `--dirty`, `--size` and `--image`
 only for a new session. Run `hbox` without options to return, or use
-`hbox spawn demo --task "Fix the failing tests and commit the change."`
+`hbox spawn demo --task "Fix the failing tests."`
 to start a separate interactive session. For text beginning with a dash,
 use `--task=TEXT` or `-m=TEXT`. Keep secrets out of task text because command
 arguments can appear in shell history and process listings.
@@ -151,7 +151,7 @@ arguments can appear in shell history and process listings.
 To run one task without opening Sheprd, use `--detach` with `--task`.
 
 ```sh
-hbox spawn owner/repo demo --size M --detach --task "Fix the failing tests and commit the change."
+hbox spawn owner/repo demo --size M --detach --task "Fix the failing tests."
 hbox status demo
 hbox collect demo --into ./review
 ```
@@ -312,8 +312,8 @@ with at least one commit. Pick a disposable project whose history you can share.
 hbox spawn demo
 ```
 
-Ask Codex to make a small change and commit it. The default sandbox author is
-`Codex <codex@hbox.invalid>`. Switch devices to leave the session running.
+Ask Codex to edit a file and create another one. No commit is needed.
+Switch devices to leave the session running.
 
 ```sh
 hbox list
@@ -321,8 +321,7 @@ hbox status demo
 hbox attach demo
 ```
 
-Once the sandbox working tree is clean, run the following in the original
-**local** repository:
+Once edits have stopped, run these commands in the original **local** repository.
 
 ```sh
 hbox collect demo
@@ -330,7 +329,22 @@ git for-each-ref refs/hbox/demo/
 ```
 
 Run the `git diff` command printed by `collect`. Review the changes before
-integrating them. Only commits descending from the original commit are accepted.
+integrating them. The diff starts at the uploaded base even if you kept editing
+locally. Only work descending from that base is accepted.
+
+`collect` keeps the agent's commits. If files differ from the sandbox HEAD,
+it adds a snapshot on top for review, leaving both checkouts and indexes alone.
+As with `--dirty`, Git filters apply. The snapshot includes deletions and
+non-ignored new files. Disk contents win over staged versions. Check any
+staged changes and save ignored files you need before deleting the sandbox.
+Resolve conflicts and use a full checkout before collecting. Keep Git metadata
+under `/sandbox/work/.git` or outside the worktree. If Git stores its metadata
+elsewhere inside the worktree, `collect` stops before scanning project files
+to avoid importing Git configuration and objects as agent changes.
+
+If the final tree matches the base, `collect` reports `No changes` and exits
+with status 1 without creating a review ref. After an interrupted transfer,
+retry the same command. An unchanged result reuses the same ref.
 
 > [!CAUTION]
 > `hbox destroy demo` permanently deletes the sandbox, disk, and device after
@@ -352,7 +366,7 @@ temporary bare repository on your computer using your local Git authentication.
 Use a credential helper or SSH, never a token in the URL. Only the committed
 history reachable from the branch tip goes to the sandbox.
 
-After Codex commits its work, choose a **new** directory for review.
+After Codex finishes, choose a **new** directory for review.
 
 ```sh
 hbox collect demo --into ./review
@@ -375,7 +389,7 @@ Sandboxes started with `--empty` have no base commit and cannot use `collect`.
 | `hbox status name` | Show the sandbox phase, available exit code and failure details on `Error`, or named terminal states on `Ready`. |
 | `hbox attach name` | Open the sandbox device in Sheprd. |
 | `hbox shell name` | Connect to a persistent Bash separate from the GUI shell. Detach with Ctrl+backslash. |
-| `hbox collect [name] [--into dir]` | Import commits here or create a new repository for review. |
+| `hbox collect [name] [--into dir]` | Import commits and uncommitted work here or into a new repository. |
 | `hbox destroy [name]` | Type the name to confirm deletion of the device, sandbox, and disk. |
 
 ## Troubleshooting
@@ -423,8 +437,15 @@ selection, worktree collisions and terminal reconnection. Concrete command
 sequences verify session transitions and exact message arguments.
 `TestDeviceLifecycle` uses Rapid to generate sequences of device registration,
 removal, interrupted cleanup and name conflicts. It checks the SSH files and
-Sheprd catalog after each step. To replay a failure, use the seed Rapid prints
-with `go test ./cmd/hbox -run '^TestDeviceLifecycle$' -count=1 -rapid.seed=SEED`.
+Sheprd catalog after each step.
+
+`TestCollectDisk` varies staged and on-disk changes and checks that collecting
+the same files again with a reset index gives the same result. Replay either
+test with the seed Rapid prints, substituting the failing test name as needed.
+
+```sh
+go test ./cmd/hbox -run '^TestCollectDisk$' -count=1 -rapid.seed=SEED
+```
 
 The Zsh test runs Tab in a real line editor without executing the buffer.
 It checks every unique prefix of the seven subcommands. This small, finite
@@ -433,7 +454,7 @@ set is cheaper to enumerate than to sample randomly. Update the list in
 
 Before switching an existing installation, compare both versions on a disposable
 repository and sandbox. Check login, device selection, Bash signals and detach,
-reconnection, commit collection, cancelled deletion and confirmed removal of the
+reconnection, collection with and without commits, cancelled deletion and confirmed removal of the
 sandbox, disk and device.
 
 The [login helper](cmd/hbox/prepare-auth.sh) is distributed unchanged from

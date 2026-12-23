@@ -15,9 +15,9 @@ const oldTarget = "openshell sandbox exec -g dev-west --workspace default -n dem
 const previousTarget = "env -u OPENSHELL_GATEWAY_ENDPOINT " + oldTarget
 const viaTarget = "env -u OPENSHELL_GATEWAY -u OPENSHELL_GATEWAY_ENDPOINT -u OPENSHELL_GATEWAY_INSECURE " + oldTarget
 
-func setupMachine(t *testing.T) {
+func setupMachine(t *fixture) {
 	t.Helper()
-	t.Setenv("TARGET", viaTarget)
+	t.env["TARGET"] = viaTarget
 	tool(t, "herdr-core", `case "$*" in
  "machine ls") printf '{"machines":[{"name":"hbox-demo","temporary":true,"via":true,"target":"%s"}]}' "$TARGET";;
  "machine rm hbox-demo") touch removed;;
@@ -26,9 +26,10 @@ func setupMachine(t *testing.T) {
 esac`)
 }
 
-func TestMachine(t *testing.T) {
-	setup(t)
+func TestMachine(test *testing.T) {
+	t := setup(test)
 	setupMachine(t)
+	t.useProcess()
 	for _, target := range []string{oldTarget, previousTarget, viaTarget, strings.Replace(viaTarget, "dev-west", "other", 1)} {
 		t.Setenv("TARGET", target)
 		put(t, "calls", "")
@@ -48,8 +49,9 @@ func TestMachine(t *testing.T) {
 	}
 }
 
-func TestShellExec(t *testing.T) {
-	setup(t)
+func TestShellExec(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
 	tool(t, "openshell", `case "$*" in
  *"sandbox get"*) echo "$BOX";;
  *"mkdir -p /sandbox/work"*) ;;
@@ -69,8 +71,10 @@ esac`)
 	excludes(t, calls, "CODEX_AUTH_ACCESS_TOKEN", "sheprd", "--name codex")
 }
 
-func TestOperationLock(t *testing.T) {
-	home := setup(t)
+func TestOperationLock(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	home := t.home
 	dir, err := os.Open(home)
 	if err != nil {
 		t.Fatal(err)
@@ -86,19 +90,20 @@ func TestOperationLock(t *testing.T) {
 	_, stderr := cli(t, "demo\n", 1, "destroy", "demo")
 	contains(t, stderr, "in progress")
 	check(t, read(t, "calls"), "")
-	t.Setenv("BOX", strings.Replace(managedBox, "Ready", "Starting", 1))
+	t.env["BOX"] = strings.Replace(managedBox, "Ready", "Starting", 1)
 	out, _ := cli(t, "", 0, "status", "demo")
 	check(t, out, "demo Starting\n")
 }
 
-func setupGUI(t *testing.T) {
-	setup(t)
-	t.Setenv("HOST", "ssh:"+key)
-	t.Setenv("BOX", strings.Replace(managedBox, "one", uid, 1))
-	t.Setenv("HC_TERMINAL_ID", "stale")
-	t.Setenv("HERDR_PANE_ID", "stale")
-	t.Setenv("MODE", "new")
-	t.Setenv("BASH_INFO", `{"argv":["/bin/bash"],"state":"live","pid":5}`)
+func setupGUI(test *testing.T) *fixture {
+	test.Helper()
+	t := setup(test)
+	t.env["HOST"] = "ssh:" + key
+	t.env["BOX"] = strings.Replace(managedBox, "one", uid, 1)
+	t.env["HC_TERMINAL_ID"] = "stale"
+	t.env["HERDR_PANE_ID"] = "stale"
+	t.env["MODE"] = "new"
+	t.env["BASH_INFO"] = `{"argv":["/bin/bash"],"state":"live","pid":5}`
 	tool(t, "openshell", `case "$*" in
  *"sandbox create"*) touch created;;
  *"sandbox get"*) echo "$BOX";;
@@ -168,12 +173,14 @@ case "$1 $2" in
     echo null;;
  *) exit 98;;
 esac`)
+	return t
 }
 
-func TestAttachExisting(t *testing.T) {
+func TestAttachExisting(test *testing.T) {
+	test.Parallel()
 	for _, mode := range []string{"disappears", "stays"} {
-		setupGUI(t)
-		t.Setenv("MODE", mode)
+		t := setupGUI(test)
+		t.env["MODE"] = mode
 		if mode == "disappears" {
 			_, stderr := cli(t, "", 0, "attach", "demo")
 			excludes(t, stderr, "new Codex process")
@@ -187,8 +194,9 @@ func TestAttachExisting(t *testing.T) {
 	}
 }
 
-func TestSpawnKeepsWindow(t *testing.T) {
-	setupGUI(t)
+func TestSpawnKeepsWindow(test *testing.T) {
+	test.Parallel()
+	t := setupGUI(test)
 	_, stderr := cli(t, "", 0, "spawn", "--empty", "demo")
 	contains(t, stderr, "new Codex process")
 	calls := read(t, "calls")
@@ -204,8 +212,9 @@ func TestSpawnKeepsWindow(t *testing.T) {
 	}
 }
 
-func TestSpawnTask(t *testing.T) {
-	setupGUI(t)
+func TestSpawnTask(test *testing.T) {
+	test.Parallel()
+	t := setupGUI(test)
 	task := "--help 'zrób' \"test\" $HOME $(touch unexpected)\nDrugi wiersz."
 	out, stderr := cli(t, "", 0, "spawn", "--empty", "demo", "--task="+task)
 	checkMessage(t, task)
@@ -213,17 +222,18 @@ func TestSpawnTask(t *testing.T) {
 	excludes(t, out+stderr, task)
 	contains(t, read(t, "calls"), "sheprd tab focus")
 	// Refocus the original window before reconnecting.
-	if err := os.Remove("created"); err != nil {
+	if err := os.Remove(t.path("created")); err != nil {
 		t.Fatal(err)
 	}
 	put(t, "calls", "")
-	t.Setenv("MODE", "disappears")
+	t.env["MODE"] = "disappears"
 	cli(t, "", 0, "attach", "demo")
 	excludes(t, read(t, "calls"), "herdr-core run", task)
 }
 
-func TestDetachedTask(t *testing.T) {
-	setupGUI(t)
+func TestDetachedTask(test *testing.T) {
+	test.Parallel()
+	t := setupGUI(test)
 	task := "Summarize this empty workspace."
 	out, _ := cli(t, "", 0, "spawn", "--empty", "demo", "--task", task, "-d")
 	contains(t, out, "hbox status demo")
@@ -232,22 +242,24 @@ func TestDetachedTask(t *testing.T) {
 	absent(t, entry)
 }
 
-func TestAttachBusy(t *testing.T) {
+func TestAttachBusy(test *testing.T) {
+	test.Parallel()
 	for _, info := range []string{
 		`{"argv":["/bin/bash"],"state":"live","pid":5,"foreground":{"pid":6}}`,
 		`{"argv":["/bin/bash"],"state":"live","foreground":{"argv":["vim","draft.txt"]}}`,
 	} {
-		setupGUI(t)
-		t.Setenv("BASH_INFO", info)
+		t := setupGUI(test)
+		t.env["BASH_INFO"] = info
 		_, stderr := cli(t, "", 1, "attach", "demo")
 		contains(t, stderr, "fresh remote Bash")
 		excludes(t, read(t, "calls"), "herdr-core send")
 	}
 }
 
-func TestAttachUnconfirmed(t *testing.T) {
-	setupGUI(t)
-	t.Setenv("MODE", "unconfirmed")
+func TestAttachUnconfirmed(test *testing.T) {
+	test.Parallel()
+	t := setupGUI(test)
+	t.env["MODE"] = "unconfirmed"
 	_, stderr := cli(t, "", 1, "attach", "demo")
 	contains(t, stderr, "herdr-core get failed (8)")
 	calls := read(t, "calls")
@@ -282,8 +294,9 @@ func TestLateAttachment(t *testing.T) {
 	})
 }
 
-func TestExpiredReadinessProbes(t *testing.T) {
-	setupGUI(t)
+func TestExpiredReadinessProbes(test *testing.T) {
+	t := setupGUI(test)
+	t.useProcess()
 	ctx, cancel := context.WithTimeout(t.Context(), 0)
 	defer cancel()
 
@@ -301,16 +314,17 @@ func TestExpiredReadinessProbes(t *testing.T) {
 	check(t, read(t, "calls"), "")
 }
 
-func checkMessage(t *testing.T, task string) {
+func checkMessage(t *fixture, task string) {
 	t.Helper()
-	check(t, read(t, os.Getenv("HOME")+"/codex.args"), "codex\x00--no-daemon\x00--approve-for-me\x00--\x00"+task+"\x00")
+	check(t, read(t, t.home+"/codex.args"), "codex\x00--no-daemon\x00--approve-for-me\x00--\x00"+task+"\x00")
 }
 
-func TestMessageWithExistingTerminal(t *testing.T) {
+func TestMessageWithExistingTerminal(test *testing.T) {
+	test.Parallel()
 	for _, mode := range []string{"stays", "unnamed", "finished"} {
-		t.Run(mode, func(t *testing.T) {
-			setupGUI(t)
-			t.Setenv("MODE", mode)
+		test.Run(mode, func(test *testing.T) {
+			t := setupGUI(test)
+			t.env["MODE"] = mode
 			_, stderr := cli(t, "", 1, "spawn", "-m", "private task", "--empty", "demo")
 			contains(t, stderr, "terminal")
 			excludes(t, read(t, "calls"), "private task", "herdr-core run", "herdr-core send")

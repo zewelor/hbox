@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,8 +20,48 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func put(t *testing.T, path, text string) {
+// A fixture keeps the CLI's working directory and environment local to a test.
+type fixture struct {
+	*testing.T
+	home, dir string
+	env       map[string]string
+}
+
+func (t *fixture) subtest(test *testing.T) *fixture {
+	return &fixture{T: test, home: t.home, dir: t.dir, env: maps.Clone(t.env)}
+}
+
+func (t *fixture) path(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(t.dir, path)
+}
+
+func (t *fixture) command(dir, name string, args ...string) *exec.Cmd {
+	// exec.Command looks up bare names in the parent PATH. Let env use the
+	// fixture PATH instead, without inheriting the caller's Git settings.
+	cmd := exec.Command("/usr/bin/env", append([]string{name}, args...)...)
+	cmd.Dir = t.path(dir)
+	cmd.Env = []string{"PWD=" + cmd.Dir}
+	for key, value := range t.env {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
+	return cmd
+}
+
+// Only serial tests calling hbox functions directly need to change the process.
+func (t *fixture) useProcess() {
 	t.Helper()
+	t.Chdir(t.dir)
+	for key, value := range t.env {
+		t.Setenv(key, value)
+	}
+}
+
+func put(t *fixture, path, text string) {
+	t.Helper()
+	path = t.path(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -29,29 +70,36 @@ func put(t *testing.T, path, text string) {
 	}
 }
 
-func read(t *testing.T, path string) string {
+func read(t *fixture, path string) string {
 	t.Helper()
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(t.path(path))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(b)
 }
 
-func tool(t *testing.T, name, script string) {
+func tool(t *fixture, name, script string) {
+	t.Helper()
+	shellTool(t, "/bin/bash", name, script)
+}
+
+func shellTool(t *fixture, shell, name, script string) {
 	t.Helper()
 	if name == "openshell" {
 		script = `
-if [[ "$*" == "gateway list -o json" ]]; then
+if [ "$*" = "gateway list -o json" ]; then
     test -z "${OPENSHELL_GATEWAY_ENDPOINT+x}${OPENSHELL_GATEWAY+x}${OPENSHELL_GATEWAY_INSECURE+x}"
     echo "$GATEWAYS"
     exit 0
 fi
-[[ "$1" == sandbox && "$3" == -g && "$5 $6" == "--workspace default" ]]
+test "$1" = sandbox
+test "$3" = -g
+test "$5 $6" = "--workspace default"
 ` + script
 	}
-	path := filepath.Join(os.Getenv("HOME"), name)
-	put(t, path, "#!/bin/bash\nset -eu\necho \""+name+" $*\" >> \"$CALLS\"\n"+script)
+	path := filepath.Join(t.home, name)
+	put(t, path, "#!"+shell+"\nset -eu\necho \""+name+" $*\" >> \"$CALLS\"\n"+script)
 	if err := os.Chmod(path, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -61,23 +109,24 @@ const testGateway gateway = "dev-west"
 
 const managedBox = `{"id":"one","phase":"Ready","labels":{"managed-by":"hbox"}}`
 
-func setup(t *testing.T) string {
-	t.Helper()
-	home := t.TempDir()
-	t.Chdir(home)
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_STATE_HOME", home+"/state")
-	t.Setenv("XDG_CONFIG_HOME", home+"/config")
-	t.Setenv("PATH", home+":/usr/bin:/bin")
-	t.Setenv("CALLS", home+"/calls")
-	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("OPENSHELL_GATEWAY", "other")
-	t.Setenv("OPENSHELL_GATEWAY_ENDPOINT", "https://other.invalid")
-	t.Setenv("OPENSHELL_GATEWAY_INSECURE", "true")
-	t.Setenv("GATEWAYS", `[{"name":"dev-west","active":true,"endpoint":"https://127.0.0.1:18080","auth":"mtls"}]`)
-	t.Setenv("CODEX_ACCOUNT_ID", "00000000-0000-4000-8000-000000000000")
-	t.Setenv("BOX", managedBox)
+func setup(test *testing.T) *fixture {
+	test.Helper()
+	home := test.TempDir()
+	t := &fixture{T: test, home: home, dir: home, env: map[string]string{
+		"HOME":                       home,
+		"XDG_STATE_HOME":             home + "/state",
+		"XDG_CONFIG_HOME":            home + "/config",
+		"PATH":                       home + ":/usr/bin:/bin",
+		"CALLS":                      home + "/calls",
+		"GIT_CONFIG_GLOBAL":          "/dev/null",
+		"GIT_CONFIG_NOSYSTEM":        "1",
+		"OPENSHELL_GATEWAY":          "other",
+		"OPENSHELL_GATEWAY_ENDPOINT": "https://other.invalid",
+		"OPENSHELL_GATEWAY_INSECURE": "true",
+		"GATEWAYS":                   `[{"name":"dev-west","active":true,"endpoint":"https://127.0.0.1:18080","auth":"mtls"}]`,
+		"CODEX_ACCOUNT_ID":           "00000000-0000-4000-8000-000000000000",
+		"BOX":                        managedBox,
+	}}
 	put(t, "calls", "")
 	tool(t, "openshell", `
 test -z "${OPENSHELL_GATEWAY_ENDPOINT+x}${OPENSHELL_GATEWAY+x}${OPENSHELL_GATEWAY_INSECURE+x}"
@@ -91,36 +140,42 @@ esac`)
 	tool(t, "sheprd", `echo '[{"active":true,"id":1}]'`)
 	tool(t, "skopeo", `[[ "$*" == "inspect --no-tags --format {{.Name}}@{{.Digest}} docker://ghcr.io/zewelor/codex:latest" ]]
 echo ghcr.io/zewelor/codex@sha256:`+strings.Repeat("a", 64))
-	return home
+	return t
 }
 
-func cli(t *testing.T, answer string, code int, args ...string) (string, string) {
+func cliCommand(t *fixture, args ...string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, args...)
-	cmd.Env = append(os.Environ(), "HBOX_TEST_CLI=1")
+	cmd := t.command(".", exe, args...)
+	cmd.Env = append(cmd.Env, "HBOX_TEST_CLI=1")
+	return cmd
+}
+
+func cli(t *fixture, answer string, code int, args ...string) (string, string) {
+	t.Helper()
+	cmd := cliCommand(t, args...)
 	cmd.Stdin = strings.NewReader(answer)
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
-	err = cmd.Run()
+	err := cmd.Run()
 	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != code {
 		t.Fatalf("%v: want exit %d, got %v\n%s%s", args, code, err, out.String(), stderr.String())
 	}
 	return out.String(), stderr.String()
 }
 
-func check(t *testing.T, got, want string) {
+func check(t testing.TB, got, want string) {
 	t.Helper()
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 
-func contains(t *testing.T, got string, want ...string) {
+func contains(t testing.TB, got string, want ...string) {
 	t.Helper()
 	for _, s := range want {
 		if !strings.Contains(got, s) {
@@ -129,7 +184,7 @@ func contains(t *testing.T, got string, want ...string) {
 	}
 }
 
-func excludes(t *testing.T, got string, unexpected ...string) {
+func excludes(t testing.TB, got string, unexpected ...string) {
 	t.Helper()
 	for _, s := range unexpected {
 		if strings.Contains(got, s) {
@@ -138,8 +193,9 @@ func excludes(t *testing.T, got string, unexpected ...string) {
 	}
 }
 
-func TestArguments(t *testing.T) {
-	setup(t)
+func TestArguments(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
 	for _, name := range []string{"--all", "a;id", "../demo", "$(id)", "two words", "A", "a-", "", strings.Repeat("a", 20)} {
 		cli(t, "", 2, "destroy", name)
 	}
@@ -180,8 +236,9 @@ func TestArguments(t *testing.T) {
 	check(t, read(t, "calls"), "")
 }
 
-func TestNameLimit(t *testing.T) {
-	setup(t)
+func TestNameLimit(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
 	name := strings.Repeat("a", 19)
 	cli(t, "", 2, "spawn", "--empty", name+"b")
 	check(t, read(t, "calls"), "")
@@ -189,16 +246,18 @@ func TestNameLimit(t *testing.T) {
 	contains(t, read(t, "calls"), "--name "+name+" ")
 }
 
-func TestList(t *testing.T) {
-	setup(t)
-	t.Setenv("GATEWAYS", `[{"name":"lab_2.eu","active":true,"endpoint":"https://lab.invalid","auth":"mtls"}]`)
+func TestList(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	t.env["GATEWAYS"] = `[{"name":"lab_2.eu","active":true,"endpoint":"https://lab.invalid","auth":"mtls"}]`
 	out, _ := cli(t, "", 0, "list", "--names")
 	check(t, out, "demo\n")
 	check(t, read(t, "calls"), "openshell gateway list -o json\n"+
 		"openshell sandbox list -g lab_2.eu --workspace default --selector managed-by=hbox --names\n")
 }
 
-func TestInvalidGateway(t *testing.T) {
+func TestInvalidGateway(test *testing.T) {
+	test.Parallel()
 	for _, tc := range []struct{ name, gateways, want string }{
 		{"none", `[]`, "exactly one"},
 		{"inactive", `[{"name":"lab","active":false}]`, "gateway select"},
@@ -212,9 +271,9 @@ func TestInvalidGateway(t *testing.T) {
 		{"missing auth", `[{"name":"lab","active":true,"endpoint":"https://lab.invalid"}]`, "mTLS"},
 		{"HTTP", `[{"name":"lab","active":true,"endpoint":"http://lab.invalid","auth":"mtls"}]`, "HTTPS"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			setup(t)
-			t.Setenv("GATEWAYS", tc.gateways)
+		test.Run(tc.name, func(test *testing.T) {
+			t := setup(test)
+			t.env["GATEWAYS"] = tc.gateways
 			_, stderr := cli(t, "", 1, "spawn", "--empty", "demo")
 			check(t, read(t, "calls"), "openshell gateway list -o json\n")
 			contains(t, stderr, tc.want)
@@ -222,15 +281,17 @@ func TestInvalidGateway(t *testing.T) {
 	}
 }
 
-func TestOptionPrefixes(t *testing.T) {
-	setup(t)
+func TestOptionPrefixes(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
 	out, _ := cli(t, "", 0, "list", "--nam")
 	check(t, out, "demo\n")
 	cli(t, "", 1, "spawn", "--emp", "demo")
 	contains(t, read(t, "calls"), "--names", "sandbox create")
 }
 
-func TestStatusFailure(t *testing.T) {
+func TestStatusFailure(test *testing.T) {
+	test.Parallel()
 	for _, tc := range []struct{ name, fields, want string }{
 		{"explicit OOM", `,"exit_code":137,"conditions":[
 			{"type":"Ready","status":"False","reason":"MainProcessFailed"},
@@ -264,16 +325,16 @@ func TestStatusFailure(t *testing.T) {
 		{"short message", `,"conditions":[{"type":"Ready","status":"False","message":"` + strings.Repeat("ą", 170) + `"}]`,
 			"message \"" + strings.Repeat("ą", 160) + "…\"\n"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			setup(t)
-			t.Setenv("BOX", `{"phase":"Error","labels":{"managed-by":"hbox"}`+tc.fields+`}`)
+		test.Run(tc.name, func(test *testing.T) {
+			t := setup(test)
+			t.env["BOX"] = `{"phase":"Error","labels":{"managed-by":"hbox"}` + tc.fields + `}`
 			out, stderr := cli(t, "", 0, "status", "demo")
 			check(t, out, "demo Error\n"+tc.want)
 			check(t, stderr, "")
 		})
 	}
-	t.Run("transport error", func(t *testing.T) {
-		setup(t)
+	test.Run("transport error", func(test *testing.T) {
+		t := setup(test)
 		tool(t, "openshell", `echo "$BOX"; echo "transport error" >&2; exit 7`)
 		out, stderr := cli(t, "", 1, "status", "demo")
 		check(t, out, "")
@@ -281,10 +342,11 @@ func TestStatusFailure(t *testing.T) {
 	})
 }
 
-func TestStatus(t *testing.T) {
-	setup(t)
-	t.Setenv("BOX", `{"phase":"Ready","labels":{"managed-by":"hbox"},"conditions":[
-		{"type":"LastTermination","status":"True","reason":"OOMKilled"}]}`)
+func TestStatus(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	t.env["BOX"] = `{"phase":"Ready","labels":{"managed-by":"hbox"},"conditions":[
+		{"type":"LastTermination","status":"True","reason":"OOMKilled"}]}`
 	tool(t, "openshell", `case "$*" in
  *"sandbox get"*) echo "$BOX";;
  *"hc ls --json --all") echo "$LIVE";;
@@ -297,24 +359,27 @@ esac`)
 		{`{"terminals":[{"name":"codex","state":"finished","exit_code":9,"status":"done"}]}`, "codex finished (exit 9)\nshell missing"},
 		{`{"terminals":[{"name":"codex","state":"live"},{"name":"codex","state":"finished","exit_code":0}]}`, "codex live\nshell missing"},
 	} {
-		t.Setenv("LIVE", tc.live)
+		t.env["LIVE"] = tc.live
 		out, _ := cli(t, "", 0, "status", "demo")
 		check(t, out, "demo Ready\n"+tc.want+"\n")
 	}
-	t.Run("missing phase", func(t *testing.T) {
-		t.Setenv("BOX", `{"labels":{"managed-by":"hbox"}}`)
+	t.Run("missing phase", func(test *testing.T) {
+		t := t.subtest(test)
+		t.env["BOX"] = `{"labels":{"managed-by":"hbox"}}`
 		_, stderr := cli(t, "", 1, "status", "demo")
 		contains(t, stderr, "phase")
 	})
-	t.Run("empty terminal state", func(t *testing.T) {
-		t.Setenv("LIVE", `{"terminals":[{"name":"codex","status":"","state":""}]}`)
+	t.Run("empty terminal state", func(test *testing.T) {
+		t := t.subtest(test)
+		t.env["LIVE"] = `{"terminals":[{"name":"codex","status":"","state":""}]}`
 		_, stderr := cli(t, "", 1, "status", "demo")
 		contains(t, stderr, "codex", "state")
 	})
 }
 
-func TestProcessErrors(t *testing.T) {
-	setup(t)
+func TestProcessErrors(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
 	tool(t, "openshell", "echo 'connect error: transport error' >&2; exit 7")
 	_, stderr := cli(t, "", 1, "list")
 	contains(t, stderr, "transport error", "port-forward", "openshell status", "openshell sandbox failed (7)")
@@ -326,38 +391,41 @@ func TestProcessErrors(t *testing.T) {
 	contains(t, stderr, "No active client")
 }
 
-func TestFailedCreate(t *testing.T) {
-	setup(t)
+func TestFailedCreate(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
 	cli(t, "", 1, "spawn", "demo", "--empty")
 	calls := read(t, "calls")
 	contains(t, calls, "docker://ghcr.io/zewelor/codex:latest", "--from ghcr.io/zewelor/codex@sha256:"+strings.Repeat("a", 64), "sandbox create", "--env-from CODEX_ACCOUNT_ID")
 	contains(t, calls, "--cpu 1 --memory 2Gi")
-	excludes(t, calls, "sandbox exec", "machine add", "upload", os.Getenv("CODEX_ACCOUNT_ID"))
+	excludes(t, calls, "sandbox exec", "machine add", "upload", t.env["CODEX_ACCOUNT_ID"])
 }
 
-func TestSpawnSize(t *testing.T) {
+func TestSpawnSize(test *testing.T) {
+	test.Parallel()
 	for _, tc := range []struct{ size, limits string }{
 		{"s", "--cpu 500m --memory 1Gi"},
 		{"M", "--cpu 1 --memory 2Gi"},
 		{"L", "--cpu 2 --memory 8Gi"},
 	} {
-		t.Run(tc.size, func(t *testing.T) {
-			setup(t)
+		test.Run(tc.size, func(test *testing.T) {
+			t := setup(test)
 			cli(t, "", 1, "spawn", "--size", tc.size, "demo", "--empty")
 			contains(t, read(t, "calls"), "sandbox create", tc.limits)
 		})
 	}
 }
 
-func TestSpawnImage(t *testing.T) {
-	setup(t)
+func TestSpawnImage(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
 	const image = "registry.example.org:5000/team/codex"
 	pinned := image + "@sha256:" + strings.Repeat("b", 64)
-	t.Setenv("PINNED", pinned)
+	t.env["PINNED"] = pinned
 	tool(t, "skopeo", `[[ "$*" == "inspect --no-tags --format {{.Name}}@{{.Digest}} docker://$REF" ]]
 echo "$PINNED"`)
 	for _, ref := range []string{image + ":dev", pinned} {
-		t.Setenv("REF", ref)
+		t.env["REF"] = ref
 		put(t, "calls", "")
 		cli(t, "", 1, "spawn", "demo", "--empty", "--image", ref)
 		contains(t, read(t, "calls"), "--from "+pinned+" --cpu")
@@ -369,16 +437,17 @@ echo "$PINNED"`)
 	excludes(t, read(t, "calls"), "sandbox create")
 }
 
-func TestDestroy(t *testing.T) {
+func TestDestroy(test *testing.T) {
+	test.Parallel()
 	for _, tc := range []struct{ name, answer, box, want string }{
 		{"unmanaged", "demo\n", `{"labels":{}}`, "not managed"},
 		{"cancel", "other\n", managedBox, "cancelled"},
 		{"eof", "", managedBox, "EOF"},
 		{"confirmed", "demo\n", managedBox, ""},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			setup(t)
-			t.Setenv("BOX", tc.box)
+		test.Run(tc.name, func(test *testing.T) {
+			t := setup(test)
+			t.env["BOX"] = tc.box
 			if tc.want != "" {
 				_, stderr := cli(t, tc.answer, 1, "destroy", "demo")
 				contains(t, stderr, tc.want)
@@ -394,11 +463,11 @@ func TestDestroy(t *testing.T) {
 	}
 }
 
-func TestDestroyRegisteredDevice(t *testing.T) {
-	setupDevice(t)
+func TestDestroyRegisteredDevice(test *testing.T) {
+	t := setupDevice(test)
 	addDevice(t)
 	setupMachine(t)
-	t.Setenv("BOX", strings.Replace(managedBox, "one", uid, 1))
+	t.env["BOX"] = strings.Replace(managedBox, "one", uid, 1)
 	tool(t, "openshell", `case "$2" in
  get) echo "$BOX";;
  delete)
@@ -412,11 +481,12 @@ esac`)
 	check(t, read(t, config), originalSSH)
 }
 
-func TestReplacedSandbox(t *testing.T) {
-	setup(t)
+func TestReplacedSandbox(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
 	for _, count := range []string{"2", "3"} {
 		put(t, "calls", "")
-		t.Setenv("CHANGE", count)
+		t.env["CHANGE"] = count
 		tool(t, "openshell", `if [[ $(grep -c 'sandbox get' calls) == "$CHANGE" ]]; then echo "${BOX/one/two}"; else echo "$BOX"; fi`)
 		_, stderr := cli(t, "demo\n", 1, "destroy", "demo")
 		contains(t, stderr, "Sandbox changed")
@@ -424,9 +494,9 @@ func TestReplacedSandbox(t *testing.T) {
 	}
 }
 
-func absent(t *testing.T, path string) {
+func absent(t *fixture, path string) {
 	t.Helper()
-	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(t.path(path)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected no %s, got %v", path, err)
 	}
 }

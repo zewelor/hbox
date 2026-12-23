@@ -27,14 +27,18 @@ const (
     ProxyCommand /usr/bin/openshell ssh-proxy --gateway-name '"$4"' --name demo --workspace default --known-hosts /tmp/pin'`
 )
 
-func setupDevice(t *testing.T) {
-	setup(t)
+func setupDevice(test *testing.T) *fixture {
+	test.Helper()
+	t := setup(test)
+	t.useProcess()
 	put(t, config, originalSSH)
 	put(t, catalog, originalCatalog)
-	tool(t, "openshell", sshConfig)
+	// Rapid calls this simple stub for each registration.
+	shellTool(t, "/bin/sh", "openshell", sshConfig)
+	return t
 }
 
-func addDevice(t *testing.T) {
+func addDevice(t *fixture) {
 	t.Helper()
 	host, err := testGateway.device("demo", uid, false)
 	if err != nil {
@@ -43,8 +47,8 @@ func addDevice(t *testing.T) {
 	check(t, host, "ssh:"+key)
 }
 
-func TestDeviceRoundTrip(t *testing.T) {
-	setupDevice(t)
+func TestDeviceRoundTrip(test *testing.T) {
+	t := setupDevice(test)
 	addDevice(t)
 	addDevice(t)
 	var got struct {
@@ -77,8 +81,8 @@ func TestDeviceRoundTrip(t *testing.T) {
 	}
 }
 
-func TestDeviceLifecycle(t *testing.T) {
-	setupDevice(t)
+func TestDeviceLifecycle(test *testing.T) {
+	t := setupDevice(test)
 	addDevice(t)
 	// TestDeviceRoundTrip checks the SSH options. Retries must restore the same entry.
 	registeredEntry := read(t, entry)
@@ -161,8 +165,8 @@ func TestDeviceLifecycle(t *testing.T) {
 	})
 }
 
-func TestOrphanedInclude(t *testing.T) {
-	setupDevice(t)
+func TestOrphanedInclude(test *testing.T) {
+	t := setupDevice(test)
 	addDevice(t)
 	put(t, catalog, originalCatalog)
 	if err := os.Remove(entry); err != nil {
@@ -177,7 +181,7 @@ func TestOrphanedInclude(t *testing.T) {
 	}
 }
 
-func TestDeviceConflictStopsDestroy(t *testing.T) {
+func TestDeviceConflictStopsDestroy(test *testing.T) {
 	for _, tc := range []struct{ name, id, path, value string }{
 		{"reused name", "different", "", ""},
 		{"edited entry", uid, entry, "Host personal\n"},
@@ -187,14 +191,14 @@ func TestDeviceConflictStopsDestroy(t *testing.T) {
 		{"no label", uid, catalog, `{"version":1,"ssh":[{"id":"other","target":"other"}]}`},
 		{"no target", uid, catalog, `{"version":1,"ssh":[{"id":"other","label":"other"}]}`},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			setupDevice(t)
+		test.Run(tc.name, func(test *testing.T) {
+			t := setupDevice(test)
 			addDevice(t)
 			if tc.path != "" {
 				put(t, tc.path, tc.value)
 			}
 			prior, ssh, body := read(t, catalog), read(t, config), read(t, entry)
-			t.Setenv("BOX", strings.Replace(managedBox, "one", tc.id, 1))
+			t.env["BOX"] = strings.Replace(managedBox, "one", tc.id, 1)
 			tool(t, "openshell", `echo "$BOX"`)
 			cli(t, "demo\n", 1, "destroy", "demo")
 			excludes(t, read(t, "calls"), "delete", "machine")
@@ -205,8 +209,8 @@ func TestDeviceConflictStopsDestroy(t *testing.T) {
 	}
 }
 
-func TestOtherGatewaySSHEntry(t *testing.T) {
-	setupDevice(t)
+func TestOtherGatewaySSHEntry(test *testing.T) {
+	t := setupDevice(test)
 	addDevice(t)
 	// An interrupted registration can leave just the SSH file.
 	put(t, config, originalSSH)
@@ -218,13 +222,13 @@ func TestOtherGatewaySSHEntry(t *testing.T) {
 	check(t, read(t, entry), before)
 }
 
-func TestForeignFiles(t *testing.T) {
+func TestForeignFiles(test *testing.T) {
 	for _, tc := range []struct{ path, value string }{
 		{catalog, `{"version":2,"ssh":[]}`},
 		{catalog, `{"version":1,"ssh":null}`},
 		{config, "Include config.d/hbox-openshell-demo\n"},
 	} {
-		setupDevice(t)
+		t := setupDevice(test)
 		put(t, tc.path, tc.value)
 		if _, err := testGateway.device("demo", uid, false); err == nil {
 			t.Fatal("expected conflict")
@@ -235,8 +239,8 @@ func TestForeignFiles(t *testing.T) {
 	}
 }
 
-func TestSharedFileProtection(t *testing.T) {
-	setupDevice(t)
+func TestSharedFileProtection(test *testing.T) {
+	t := setupDevice(test)
 	if err := writeFile(config, nil, []byte("changed")); !errors.Is(err, os.ErrExist) {
 		t.Fatal(err)
 	}
