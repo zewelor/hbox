@@ -146,11 +146,13 @@ func TestCollectLateCollision(test *testing.T) {
 	test.Parallel()
 	t := outsideSession(test)
 	put(t, "sandbox/work/file", "pending")
-	tool(t, "git", `if [[ "$1" == switch ]]; then mkdir "$HOME/demo"; fi
-exec /usr/bin/git "$@"`)
+	// Occupy the destination at publication, after any checks by hbox.
+	tool(t, "mv", `mkdir demo
+exec /usr/bin/mv "$@"`)
 	out, msg := cli(t, "", 1, "collect", "demo")
 	check(t, out, "")
-	contains(t, msg, "inside", "hbox collect demo", "--into")
+	contains(t, msg, "demo already exists", "inside", "hbox collect demo", "--into")
+	excludes(t, msg, "Saved review copy")
 	if entries, err := os.ReadDir(t.path("demo")); err != nil || len(entries) != 0 {
 		t.Fatalf("expected empty destination: %v, %v", entries, err)
 	}
@@ -159,13 +161,17 @@ exec /usr/bin/git "$@"`)
 func TestReviewDestination(test *testing.T) {
 	test.Parallel()
 	t := outsideSession(test)
+	t.dir = t.TempDir()
 	_, msg := cli(t, "", 1, "collect", "demo")
 	contains(t, msg, "No changes")
 	absent(t, "demo")
-	put(t, "sandbox/work/file", "pending")
+	put(t, t.home+"/sandbox/work/file", "pending")
 	t.env["TRUNCATE_BUNDLE"] = "1"
-	cli(t, "", 1, "collect", "demo")
-	absent(t, "demo")
+	_, msg = cli(t, "", 1, "collect", "demo")
+	contains(t, msg, "git bundle failed")
+	if entries, err := os.ReadDir(t.dir); err != nil || len(entries) != 0 {
+		t.Fatalf("expected empty parent after failed transfer: %v, %v", entries, err)
+	}
 }
 
 func TestReviewDiscovery(test *testing.T) {

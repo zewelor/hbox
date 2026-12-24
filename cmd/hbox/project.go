@@ -564,13 +564,18 @@ fi
 		if err := execute(checkout); err != nil {
 			return err
 		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := os.Rename(dir, into); err != nil {
+		// os.Rename can replace an empty directory created after its last check.
+		// Publish without replacing the destination or moving inside it.
+		if err := execute(commandContext(ctx, "mv", "-nT", "--", dir, into)); err != nil {
 			if _, statErr := os.Lstat(into); statErr == nil {
 				return collectCollision(into, name)
 			}
+			return err
+		}
+		// GNU mv -n can report success when it skipped the move.
+		if _, err := os.Lstat(dir); err == nil {
+			return collectCollision(into, name)
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		fmt.Fprintln(os.Stderr, "Saved review copy in", into)
