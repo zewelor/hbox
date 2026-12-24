@@ -89,7 +89,7 @@ func TestCollectWorktree(test *testing.T) {
 	git(t, ".", "add", ".")
 	git(t, ".", "commit", "-qm", "start")
 	base := git(t, ".", "rev-parse", "HEAD")
-	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	cli(t, "", 0, "spawn", "demo", "edit")
 
 	put(t, "tracked", "later")
 	git(t, ".", "commit", "-qam", "local")
@@ -167,7 +167,7 @@ func TestCollectDisk(test *testing.T) {
 	git(t, ".", "add", "-A")
 	git(t, ".", "commit", "-qm", "start")
 	head := git(t, ".", "rev-parse", "HEAD")
-	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	cli(t, "", 0, "spawn", "demo", "edit")
 	// Compute expected blob IDs from known contents, independent of the sandbox index.
 	blobs := map[string]string{"base": git(t, ".", "hash-object", "a")}
 	for _, name := range names {
@@ -257,7 +257,7 @@ func TestCollectOnlyDeletion(test *testing.T) {
 	git(t, ".", "add", "removed")
 	git(t, ".", "commit", "-qm", "start")
 	base := git(t, ".", "rev-parse", "HEAD")
-	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	cli(t, "", 0, "spawn", "demo", "edit")
 	if err := os.Remove(home + "/sandbox/work/removed"); err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestCollectNoChanges(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
 	home := t.home
-	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	cli(t, "", 0, "spawn", "demo", "edit")
 	work := home + "/sandbox/work"
 	git(t, work, "commit", "--allow-empty", "-qm", "empty")
 	put(t, work+"/only-index", "pending")
@@ -292,7 +292,7 @@ func TestCollectRevertedOnDisk(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
 	work := t.home + "/sandbox/work"
-	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	cli(t, "", 0, "spawn", "demo", "edit")
 	put(t, work+"/result", "agent")
 	git(t, work, "add", "result")
 	git(t, work, "commit", "-qm", "result")
@@ -309,7 +309,7 @@ func TestCollectSeparateGitDir(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
 	work := t.home + "/sandbox/work"
-	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	cli(t, "", 0, "spawn", "demo", "edit")
 	git(t, work, "init", "-q", "--separate-git-dir=internals")
 	head := git(t, work, "rev-parse", "HEAD")
 	config := read(t, work+"/internals/config")
@@ -336,7 +336,7 @@ func TestCollectMissingCheckout(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
 	work := t.home + "/sandbox/work"
-	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	cli(t, "", 0, "spawn", "demo", "edit")
 	// Git discovery would otherwise collect the parent repository.
 	if err := os.Rename(work+"/.git", t.home+"/sandbox/.git"); err != nil {
 		t.Fatal(err)
@@ -350,7 +350,7 @@ func TestCollectMissingCheckout(test *testing.T) {
 func TestCollectRequiresCommitBase(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
-	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	cli(t, "", 0, "spawn", "demo", "edit")
 	// A tree object has a valid ID and can be compared, but cannot be the launch commit.
 	put(t, t.home+"/base", git(t, ".", "rev-parse", "HEAD^{tree}"))
 	_, msg := cli(t, "", 1, "collect", "--into", "review")
@@ -363,7 +363,7 @@ func TestCollectSparseAndUnmerged(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
 	home := t.home
-	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	cli(t, "", 0, "spawn", "demo", "edit")
 	work := home + "/sandbox/work"
 	put(t, work+"/file", "pending")
 	git(t, work, "sparse-checkout", "init", "--cone")
@@ -393,7 +393,7 @@ func TestCollectIncompleteSetup(test *testing.T) {
 	put(t, "file", "base")
 	git(t, ".", "add", "file")
 	git(t, ".", "commit", "-qm", "base")
-	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	cli(t, "", 0, "spawn", "demo", "edit")
 	put(t, home+"/sandbox/project.bundle", "unfinished")
 	if err := os.Remove(home + "/sandbox/work/file"); err != nil {
 		t.Fatal(err)
@@ -420,11 +420,29 @@ case "$2" in
  *) exit 99;;
 esac`)
 	out, stderr := cli(t, "", 1, "spawn", "--empty", "demo")
-	contains(t, out, "Reconnect with: hbox attach demo")
+	contains(t, out, "hbox status demo", "hbox attach demo")
 	contains(t, stderr, "openshell sandbox failed (42)")
 	check(t, read(t, "policy"), string(policy))
 	absent(t, strings.TrimSpace(read(t, "path")))
-	contains(t, read(t, "init"), "[[ $CODEX_AUTH_ACCESS_TOKEN == openshell:resolve:* ]]", "unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN", prepareAuth)
+	init := read(t, "init")
+	contains(t, init, "[[ $CODEX_AUTH_ACCESS_TOKEN == openshell:resolve:* ]]", "unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN", prepareAuth)
+	// Exercise the real sandbox init without touching a host Codex home or logging in.
+	t.env["CODEX_HOME"] = t.home + "/sandbox/.codex"
+	put(t, "sandbox/.codex/auth.json", "existing")
+	for _, existing := range []string{"", "model = \"custom\"\n"} {
+		if existing != "" {
+			put(t, "sandbox/.codex/config.toml", existing)
+		}
+		if out, err := t.command(".", "bash", "-c", strings.ReplaceAll(init, "/sandbox", t.home+"/sandbox")).CombinedOutput(); err != nil {
+			t.Fatalf("init: %v: %s", err, out)
+		}
+		want := existing
+		if want == "" {
+			want = "[projects.\"" + t.home + "/sandbox/work\"]\ntrust_level = \"trusted\"\n"
+		}
+		check(t, read(t, "sandbox/.codex/config.toml"), want)
+		absent(t, ".codex/config.toml")
+	}
 	excludes(t, read(t, "calls"), "hbox-base", "sandbox upload", "herdr-core machine")
 }
 
@@ -454,7 +472,7 @@ func TestShallowProject(test *testing.T) {
 	git(t, ".", "commit", "-qm", "second", "--allow-empty")
 	git(t, ".", "clone", "-q", "--depth=1", "file://"+home+"/Demo", home+"/shallow")
 	t.dir = t.path(home + "/shallow")
-	_, stderr := cli(t, "", 1, "--detach", "-m", "hello")
+	_, stderr := cli(t, "", 1, "hello")
 	contains(t, stderr, "shallow clone", "full SHA-1")
 	excludes(t, read(t, home+"/calls"), "sandbox create")
 }
@@ -610,9 +628,9 @@ case "$2" in
      *CODEX_AUTH_ACCESS_TOKEN*) exit 0;;
      "hc ls --json"|"hc ls --json --all")
        if [[ "${MODE:-new}" == finished && "$*" == *" --all" ]]; then
-         echo '{"terminals":[{"name":"codex","state":"finished","exit_code":0}]}'
-       elif [[ "${MODE:-new}" != disappears && ! -f sent ]]; then echo '{"terminals":[]}'
-       else echo '{"terminals":[{"name":"codex"},{"name":"shell"}]}'; fi
+         echo '{"terminals":[{"name":"codex","address":"t7","state":"finished","exit_code":0}]}'
+       elif [[ "${MODE:-new}" != disappears && ! -f "$HOME/codex.args" ]]; then echo '{"terminals":[]}'
+       else echo '{"terminals":[{"name":"codex","address":"t7","state":"live"},{"name":"shell","state":"live"}]}'; fi
        exit 0;;
    esac
    set -- "${@//\/sandbox\//"$HOME"/sandbox/}"
@@ -652,15 +670,16 @@ func TestRemoteProject(test *testing.T) {
  "machine add "*) ;;
  run*)
    while [[ "$1" != -- ]]; do shift; done; shift
+   if [[ "$*" == "bash -i" ]]; then exit 0; fi
    cd "$HOME/sandbox/work"
    exec "$@";;
  *) exit 99;;
 esac`)
-	tool(t, "codex", `[[ "$#" == 5 && "$*" == "--no-daemon exec --approve-for-me -- Update the file and commit." ]]
+	tool(t, "codex", `[[ "$#" == 4 && "$*" == "--no-daemon --approve-for-me -- Update the file and commit." ]]
 [[ $(cat file) == original ]]
 printf changed > file
 git commit -qam result`)
-	cli(t, "", 0, "spawn", "org/demo", "--detach", "--task", "Update the file and commit.")
+	cli(t, "", 0, "spawn", "org/demo", "demo", "Update the file and commit.")
 	contains(t, read(t, "calls"), "--name demo", "--label hbox-base="+base)
 	work := home + "/sandbox/work"
 	check(t, git(t, work, "remote"), "")
@@ -732,6 +751,15 @@ func localSession(test *testing.T) *fixture {
 	return t
 }
 
+func TestInitialPrompt(test *testing.T) {
+	test.Parallel()
+	for _, args := range [][]string{{"popraw"}, {"--", "status"}, {"--", "-m"}} {
+		t := localSession(test)
+		cli(t, "", 0, args...)
+		checkMessage(t, args[len(args)-1])
+	}
+}
+
 func TestLocalSession(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
@@ -739,7 +767,7 @@ func TestLocalSession(test *testing.T) {
 	work := home + "/sandbox/work"
 	put(t, "local", "private")
 	const task = "--help 'review'\n$(touch injected)  "
-	out, stderr := cli(t, "", 0, "-m="+task)
+	out, stderr := cli(t, "", 0, "--", task)
 	contains(t, out+stderr, home+"/Demo", "history", "untracked", "local changes")
 	checkMessage(t, task)
 	absent(t, "injected")
@@ -752,8 +780,8 @@ func TestLocalSession(test *testing.T) {
 	put(t, home+"/calls", "")
 	cli(t, "", 0)
 	check(t, read(t, work+"/result"), "pending")
-	_, stderr = cli(t, "", 1, "-m", "do not repeat")
-	contains(t, stderr, "-m", "demo")
+	_, stderr = cli(t, "", 1, "do not repeat")
+	contains(t, stderr, "new session", "demo")
 	calls := read(t, home+"/calls")
 	contains(t, calls, "sheprd tab focus")
 	excludes(t, calls, "skopeo", "sandbox create", "openshell sandbox upload ", "herdr-core run", "do not repeat")
@@ -785,7 +813,7 @@ func TestProjectIdentity(test *testing.T) {
 		t.dir = t.path(home + "/" + path)
 		_, stderr := cli(t, "", 1)
 		contains(t, stderr, "demo already exists")
-		_, stderr = cli(t, "", 1, "--detach", "-m", "wrong project")
+		_, stderr = cli(t, "", 1, "wrong project")
 		contains(t, stderr, "demo already exists")
 		cli(t, "", 1, "collect")
 		cli(t, "demo\n", 1, "destroy")
@@ -832,11 +860,11 @@ func TestSessionRecovery(test *testing.T) {
  run) exit 7;;
  *) exit 99;;
 esac`)
-	out, stderr := cli(t, "", 1, "spawn", "-m", "first task", "chosen")
+	out, stderr := cli(t, "", 1, "spawn", "chosen", "first task")
 	contains(t, stderr, "herdr-core run failed", "hbox status chosen")
 	contains(t, out, "hbox attach chosen")
-	cli(t, "", 1, "-m", "first task")
-	cli(t, "", 1, "spawn", "-m", "first task", "chosen")
+	cli(t, "", 1, "first task")
+	cli(t, "", 1, "spawn", "chosen", "first task")
 	if calls := read(t, home+"/calls"); strings.Count(calls, "first task") != 1 {
 		t.Fatal(calls)
 	}
@@ -881,7 +909,7 @@ func TestProjectName(test *testing.T) {
 	dir := strings.Repeat("a", 20)
 	git(t, ".", "worktree", "add", "-q", "--detach", home+"/"+dir)
 	t.dir = t.path(home + "/" + dir)
-	cli(t, "", 0, "--detach", "-m", "inspect")
+	cli(t, "", 0, "inspect")
 	name := strings.TrimSpace(read(t, home+"/name"))
 	if !strings.HasPrefix(name, "project-") || len(name) > 19 {
 		t.Fatalf("invalid fallback name %q", name)
@@ -889,7 +917,7 @@ func TestProjectName(test *testing.T) {
 	cli(t, "", 0, "status", name)
 }
 
-func TestLocalDetached(test *testing.T) {
+func TestLocalPromptOptions(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
 	home := t.home
@@ -897,21 +925,21 @@ func TestLocalDetached(test *testing.T) {
 	const image = "registry.example.org:5000/team/codex"
 	pinned := image + "@sha256:" + strings.Repeat("b", 64)
 	tool(t, "skopeo", `[[ "${!#}" == "docker://`+image+`:dev" ]]; echo `+pinned)
-	out, stderr := cli(t, "", 0, "--size=l", "--image", image+":dev", "-d", "-m", task)
+	out, stderr := cli(t, "", 0, "--size=l", "--image", image+":dev", task)
 	contains(t, out, "reachable history", "hbox status demo")
 	contains(t, stderr, "staged, unstaged and untracked")
-	check(t, read(t, home+"/codex.args"), "codex\x00--no-daemon\x00exec\x00--approve-for-me\x00--\x00"+task+"\x00")
+	checkMessage(t, task)
 	calls := read(t, home+"/calls")
 	contains(t, calls, "--from "+pinned+" --cpu 2 --memory 8Gi")
-	excludes(t, calls, "sheprd", "ssh-config", "herdr-core send", "--name shell")
-	absent(t, home+"/.ssh/config")
+	contains(t, calls, "sheprd tab focus", "herdr-core send")
+	contains(t, calls, "--name shell")
 
 	t.env["MODE"] = "finished"
 	out, _ = cli(t, "", 0, "status", "demo")
 	contains(t, out, "codex finished (exit 0)", "shell missing")
 	put(t, home+"/calls", "")
 	for _, args := range [][]string{
-		{"--dirty"}, {"--task=" + task}, {"--detach", "--task", task}, {"--size", "S"}, {"--image", image},
+		{"--dirty"}, {task}, {"--size", "S"}, {"--image", image},
 	} {
 		_, stderr := cli(t, "", 1, args...)
 		contains(t, stderr, "new session", "demo")
@@ -928,11 +956,12 @@ func TestLocalDetached(test *testing.T) {
 	check(t, git(t, ".", "rev-parse", "refs/hbox/demo/"+tip), tip)
 	cli(t, "", 0)
 	calls = read(t, home+"/calls")
-	contains(t, calls, "codex --no-daemon --approve-for-me\n", "sheprd tab focus")
+	contains(t, calls, "sheprd tab focus")
+	excludes(t, calls, "herdr-core run", "space create", "herdr-core send")
 	excludes(t, calls, task, "sandbox create", "openshell sandbox upload ", "skopeo", "codex --no-daemon exec")
 }
 
-func TestDestroyDetached(test *testing.T) {
+func TestDestroyWithoutDevice(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
 	home := t.home
@@ -940,7 +969,7 @@ func TestDestroyDetached(test *testing.T) {
 	if err := os.Symlink("shared", home+"/"+config); err != nil {
 		t.Fatal(err)
 	}
-	cli(t, "", 0, "--detach", "-m", "inspect")
+	cli(t, "", 0, "inspect")
 	cli(t, "demo\n", 0, "destroy")
 	contains(t, read(t, home+"/calls"), "sandbox delete")
 	check(t, read(t, home+"/"+config), originalSSH)
@@ -979,7 +1008,7 @@ func TestDirtyProject(test *testing.T) {
 	t.env["TMPDIR"] = home + "/Demo"
 	t.env["GIT_LITERAL_PATHSPECS"] = "1"
 	t.dir = t.path("sub")
-	out, stderr := cli(t, "", 0, "--dirty", "-d", "-m", "inspect")
+	out, stderr := cli(t, "", 0, "--dirty", "inspect")
 	contains(t, stderr, "secrets")
 	contains(t, out, "snapshot", home+"/Demo", "sub/new", "removed")
 	base := git(t, ".", "rev-parse", "refs/hbox-base/demo")
@@ -1031,16 +1060,16 @@ func TestDirtyCleanAndCollision(test *testing.T) {
 	home := t.home
 	cli(t, "", 2, "spawn", "--dirty", "--empty")
 	cli(t, "", 2, "spawn", "--dirty", "owner/repo")
-	cli(t, "", 0, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
+	cli(t, "", 0, "spawn", "--dirty", "demo", "inspect")
 	check(t, git(t, home+"/sandbox/work", "rev-parse", "HEAD"), git(t, ".", "rev-parse", "HEAD"))
 	check(t, git(t, ".", "for-each-ref", "refs/hbox-base"), "")
 	put(t, "change", "new")
-	_, stderr := cli(t, "", 1, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
+	_, stderr := cli(t, "", 1, "spawn", "--dirty", "demo", "inspect")
 	contains(t, stderr, "demo already exists")
 	check(t, git(t, ".", "for-each-ref", "refs/hbox-base"), "")
 	git(t, ".", "update-ref", "refs/hbox-base/other", "HEAD")
 	put(t, home+"/calls", "")
-	cli(t, "", 1, "spawn", "--dirty", "other", "-d", "-m", "inspect")
+	cli(t, "", 1, "spawn", "--dirty", "other", "inspect")
 	excludes(t, read(t, home+"/calls"), "sandbox create")
 	check(t, git(t, ".", "rev-parse", "refs/hbox-base/other"), git(t, ".", "rev-parse", "HEAD"))
 }
@@ -1049,7 +1078,7 @@ func TestDirtyDestroyChangedRef(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
 	put(t, "file", "local")
-	cli(t, "", 0, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
+	cli(t, "", 0, "spawn", "--dirty", "demo", "inspect")
 	git(t, ".", "update-ref", "refs/hbox-base/demo", "HEAD")
 	_, stderr := cli(t, "demo\n", 1, "destroy", "demo")
 	contains(t, stderr, "sandbox deleted", "refs/hbox-base/demo")
@@ -1075,7 +1104,7 @@ func TestDirtySeparateGitDir(test *testing.T) {
 	home := t.home
 	git(t, ".", "init", "-q", "--separate-git-dir="+home+"/Demo/meta")
 	git(t, ".", "config", "probe.private", "synthetic")
-	_, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
+	_, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "inspect")
 	contains(t, msg, "Git metadata")
 	excludes(t, read(t, home+"/calls"), "sandbox create")
 }
@@ -1085,10 +1114,10 @@ func TestDirtyUnknownCreation(test *testing.T) {
 	t := localSession(test)
 	put(t, "file", "change")
 	tool(t, "openshell", `case "$2" in create|get) exit 7;; *) exit 99;; esac`)
-	_, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
+	_, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "inspect")
 	contains(t, msg, "hbox status demo", "failed (7)")
 	base := git(t, ".", "rev-parse", "refs/hbox-base/demo")
-	_, msg = cli(t, "", 1, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
+	_, msg = cli(t, "", 1, "spawn", "--dirty", "demo", "inspect")
 	contains(t, msg, "hbox status demo")
 	check(t, git(t, ".", "rev-parse", "refs/hbox-base/demo"), base)
 }
@@ -1101,12 +1130,12 @@ func TestDirtySameSnapshotInAnotherClone(test *testing.T) {
 	t.env["GIT_COMMITTER_DATE"] = "1797959643 +0100"
 	git(t, ".", "clone", "-q", ".", "../second")
 	put(t, "file", "same")
-	cli(t, "", 0, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
+	cli(t, "", 0, "spawn", "--dirty", "demo", "inspect")
 	ref := "refs/hbox-base/demo"
 	base := git(t, ".", "rev-parse", ref)
 	t.dir = t.path("../second")
 	put(t, "file", "same")
-	out, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
+	out, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "inspect")
 	contains(t, out, base)
 	contains(t, msg, "already exists")
 	check(t, git(t, ".", "for-each-ref", ref), "")
@@ -1130,7 +1159,7 @@ func TestDirtySparseCheckout(test *testing.T) {
 	git(t, ".", "sparse-checkout", "set", "visible")
 	put(t, "hidden/file", "disk")
 	put(t, "visible/file", "edited")
-	_, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "-d", "-m", "inspect")
+	_, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "inspect")
 	contains(t, msg, "sparse checkout")
 	excludes(t, read(t, home+"/calls"), "sandbox create")
 }

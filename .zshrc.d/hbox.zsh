@@ -3,10 +3,6 @@ _hbox() {
   local -a subcommands names start_opts
   local result
   start_opts=(
-    '(-m --task)-m=[Give Codex an initial prompt]:task'
-    '(-m --task)--task=[Give Codex an initial prompt]:task'
-    '(-d --detach)-d[Run the task once without opening Sheprd]'
-    '(-d --detach)--detach[Run the task once without opening Sheprd]'
     '(--empty)--dirty[Include changes and non-ignored new files from the entire Git worktree]'
     '--size=[Select CPU and RAM limits]:size:(S M L)'
     '--image=[Use a compatible sandbox image]:registry image'
@@ -16,7 +12,7 @@ _hbox() {
       'spawn:Start another sandbox from local HEAD, a repository or --empty'
       'collect:Import commits (name optional for one worktree session)'
       'list:List managed sandboxes'
-      'attach:Select the Sheprd device'
+      'attach:View the live terminal or saved output in Sheprd'
       'shell:Attach to persistent Bash'
       'status:Show sandbox and terminal state'
       'destroy:Confirm deletion by name (name optional for one worktree session)'
@@ -36,7 +32,8 @@ _hbox() {
     _arguments "${start_opts[@]}" \
       '(--dirty)--empty[Skip the project upload]' \
       "1:owner/repo, Git URL or sandbox name:$positional" \
-      "2:sandbox name:$positional"
+      "2:sandbox name or initial message:$positional" \
+      "3:initial message:$positional"
   elif [[ $words[2] == collect && $words[CURRENT-1] == --into ]]; then
     _directories
   elif (( CURRENT == 3 )); then

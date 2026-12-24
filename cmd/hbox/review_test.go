@@ -9,7 +9,7 @@ import (
 func outsideSession(test *testing.T) *fixture {
 	test.Helper()
 	t := localSession(test)
-	cli(t, "", 0, "spawn", "demo", "-d", "-m", "edit")
+	cli(t, "", 0, "spawn", "demo", "edit")
 	t.dir = t.home
 	return t
 }

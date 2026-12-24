@@ -41,9 +41,7 @@ for cmd in $commands_to_test; do
   done
 done
 check s s
-check --ta --task
-check --d --d
-check --de --detach
+check --d --dirty
 check --di --dirty
 check --im --image
 check --si --size

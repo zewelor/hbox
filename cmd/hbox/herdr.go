@@ -67,8 +67,8 @@ type terminal struct {
 
 // hc ls reports a string or null. herdr-core get has a separate, structured status.
 type listedTerminal struct {
-	Name, Status, State string
-	ExitCode            *int `json:"exit_code"`
+	Name, Status, State, Address string
+	ExitCode                     *int `json:"exit_code"`
 }
 
 func (gw gateway) terminals(ctx context.Context, name string, flags ...string) (map[string]listedTerminal, error) {
@@ -85,21 +85,30 @@ func (gw gateway) terminals(ctx context.Context, name string, flags ...string) (
 	for _, term := range list.Terminals {
 		// Names are unique only among live terminals.
 		// Keep unnamed terminals too. A new task needs an empty history.
-		if term.State == "finished" && named[term.Name].State == "live" {
-			continue
+		if previous, ok := named[term.Name]; ok && term.State == "finished" {
+			if previous.State == "live" {
+				continue
+			}
+			if term.Name == "codex" {
+				// A reused name does not identify a unique past task.
+				term = listedTerminal{Name: "codex", State: "ambiguous"}
+			}
 		}
 		named[term.Name] = term
 	}
 	return named, nil
 }
 
-func (gw gateway) connect(name string, codex bool, opts spawnOptions) error {
+func (gw gateway) connect(name string, codex bool, prompt string) error {
 	init := gw.remote(context.Background(), name, "mkdir", "-p", "/sandbox/work")
 	if codex {
 		// Only the gateway handle belongs in the sandbox. Never use local Codex credentials.
 		init = gw.remote(context.Background(), name, "bash", "-c", `set -eu
 export HOME=/sandbox
-mkdir -p /sandbox/work
+mkdir -p /sandbox/work "$CODEX_HOME"
+if [[ ! -e "$CODEX_HOME/config.toml" ]]; then
+    printf '%s\n' '[projects."/sandbox/work"]' 'trust_level = "trusted"' > "$CODEX_HOME/config.toml"
+fi
 if [[ -s "$CODEX_HOME/auth.json" ]]; then exit 0; fi
 [[ $CODEX_AUTH_ACCESS_TOKEN == openshell:resolve:* ]]
 unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
@@ -112,7 +121,7 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 		return err
 	}
 	var flags []string
-	if opts.task != "" {
+	if prompt != "" {
 		flags = append(flags, "--all")
 	}
 	live, err := gw.terminals(context.Background(), name, flags...)
@@ -125,32 +134,30 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 		_, err := output(cmd)
 		return err
 	}
-	if opts.task != "" && len(live) != 0 {
+	if prompt != "" && len(live) != 0 {
 		return fmt.Errorf("%s already has terminal history. Message withheld. Check hbox status %s", name, name)
 	}
 	if _, ok := live["codex"]; codex && !ok {
 		fmt.Fprintf(os.Stderr, "Starting a new Codex process on %s.\n", name)
 		args := []string{"env", "SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt",
-			"SQLITE_TMPDIR=/tmp", "codex", "--no-daemon"}
-		if opts.detach {
-			args = append(args, "exec")
-		}
-		args = append(args, "--approve-for-me")
-		if opts.detach && opts.empty {
-			args = append(args, "--skip-git-repo-check")
-		}
-		if opts.task != "" {
-			args = append(args, "--", opts.task)
+			"SQLITE_TMPDIR=/tmp", "codex", "--no-daemon", "--approve-for-me"}
+		if prompt != "" {
+			args = append(args, "--", prompt)
 		}
 		if err := start("codex", args...); err != nil {
-			if opts.task != "" {
+			if prompt != "" {
 				return fmt.Errorf("%w. Message delivery uncertain. Check hbox status %s before resending", err, name)
 			}
 			return err
 		}
 	}
-	if _, ok := live["shell"]; !ok && !opts.detach {
-		return start("shell", "bash", "-i")
+	if _, ok := live["shell"]; !ok {
+		if err := start("shell", "bash", "-i"); err != nil {
+			if !codex {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "Warning: could not start Bash: %v. Retry with hbox shell %s.\n", err, name)
+		}
 	}
 	return nil
 }

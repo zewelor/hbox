@@ -168,7 +168,7 @@ func (gw gateway) device(name, uid string, remove bool) (string, error) {
 	include := "Include config.d/" + filepath.Base(entry) + "\n"
 	section := "# hbox " + key + "\n" + include
 	ssh, err := readFile(config)
-	// Detached sessions need no editable config. A regular file can still
+	// A session may have started without a GUI. A regular file can still
 	// contain our include after both the profile and entry were removed.
 	if errors.Is(err, errSymlink) && remove && existing == nil && bytes.Equal(before, after) {
 		return "", nil

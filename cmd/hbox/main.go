@@ -17,13 +17,13 @@ import (
 )
 
 const newSessionHelp = `New session options for hbox and hbox spawn:
-  -m, --task TEXT  Give Codex an initial prompt. Use --task=TEXT for a leading dash.
-  -d, --detach     Run the task once with codex exec without opening Sheprd.
+  PROMPT           Send one initial message and keep chatting in Sheprd.
+                   Use -- before a prompt starting with a dash or matching a command.
   --dirty          Send the whole local Git worktree including non-ignored new files. Check files and history for secrets.
   --size SIZE      S (0.5 CPU, 1 GiB), M (1 CPU, 2 GiB, default), L (2 CPU, 8 GiB).
   --image REF      Use a compatible registry image by tag or digest (default: ` + defaultImage + `).`
 
-const usage = `usage: hbox [options] | hbox COMMAND [options]
+const usage = `usage: hbox [options] [PROMPT] | hbox COMMAND [options]
 
 In a local Git worktree, run hbox to send HEAD and open Codex in Sheprd.
 Run hbox again without options to reconnect without uploading. By default only committed
@@ -32,10 +32,10 @@ history is sent, including deleted files. Staged, unstaged and untracked changes
 ` + newSessionHelp + `
 
   list [--names]                     List managed sandboxes
-  spawn [options] [repo] [name]      Start a new local or remote project
-  spawn [options] --empty [name]     Skip project transfer
+  spawn [options] [--empty | repo] [name [PROMPT]]
+                                     Start a separate interactive session
   collect [name] [--into dir]        Import commits and uncommitted work for review
-  attach name                        Select the Sheprd device
+  attach name                        Show live work or saved output in Sheprd
   shell name                         Attach to persistent Bash
   status name                        Show sandbox and terminal state
   destroy [name]                     Confirm by name to delete sandbox, device and disk
@@ -43,6 +43,8 @@ history is sent, including deleted files. Staged, unstaged and untracked changes
 Omit the name for collect or destroy when this worktree has one session.
 Requires exactly one registered OpenShell gateway with HTTPS and mTLS.
 Activate it with openshell gateway select NAME. hbox ignores gateway overrides.
+New sessions trust /sandbox/work inside the sandbox and try to open Sheprd.
+Only trust projects you are willing to run. Use hbox status NAME to check the session.
 Switch devices in Sheprd to detach.
 Use hbox attach NAME to return. The GUI opens its own Bash in /sandbox/work.
 Detach from the separate persistent hbox shell with Ctrl+backslash.
@@ -96,12 +98,10 @@ func option(arg, full string) bool {
 
 func run(args []string) error {
 	var action string
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		action, args = args[0], args[1:]
-		switch action {
+	if len(args) > 0 {
+		switch args[0] {
 		case "list", "spawn", "collect", "attach", "shell", "status", "destroy":
-		default:
-			usageError("unknown command: " + action)
+			action, args = args[0], args[1:]
 		}
 	}
 	canStart := action == "" || action == "spawn"
@@ -125,24 +125,26 @@ func run(args []string) error {
 			return inline
 		}
 		switch {
-		case !end && action != "" && arg == "--":
+		case !end && arg == "--":
 			end = true
 		case !end && (option(arg, "--help") || arg == "-h"):
 			switch action {
 			case "":
 				fmt.Println(usage)
 			case "spawn":
-				fmt.Println(`usage: hbox spawn [options] [--empty | repo] [name]
+				fmt.Println(`usage: hbox spawn [options] [--empty | repo] [name [PROMPT]]
 
 Send HEAD from the current Git worktree, or specify owner/repo for GitHub,
 an HTTPS URL or git@host:path.
 name defaults to the repository name or local Git root name.
+Specify a name before the first message.
 
 --empty       Skip uploading committed Git history.
 
 ` + newSessionHelp + `
 
-  hbox spawn owner/repo demo --size M --detach --task "Fix the tests."`)
+  hbox spawn demo "Review the failing tests."
+  hbox spawn --size M owner/repo demo "Fix the tests."`)
 			case "collect":
 				fmt.Println(`usage: hbox collect [name] [--into dir]
 
@@ -168,10 +170,6 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			spawn.empty = true
 		case !end && canStart && arg == "--dirty":
 			spawn.dirty = true
-		case !end && canStart && (flag == "-m" || flag == "--task"):
-			spawn.task = value(spawn.task)
-		case !end && canStart && (arg == "-d" || arg == "--detach"):
-			spawn.detach = true
 		case !end && canStart && flag == "--image":
 			spawn.image = value(spawn.image)
 		case !end && canStart && flag == "--size":
@@ -181,14 +179,23 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			}
 		case !end && action == "collect" && flag == "--into":
 			into = value(into)
-		case action == "":
-			usageError("unexpected argument: " + flag + ". See hbox --help")
-		case action == "spawn" && !hasName && spawn.repo == "" && strings.ContainsAny(arg, "/:"):
+		case !end && strings.HasPrefix(arg, "-"):
+			switch flag {
+			case "-m", "--task", "--exec", "-d", "--detach":
+				usageError(flag + " was removed. Use hbox [PROMPT] or hbox spawn NAME [PROMPT] for interactive Codex")
+			}
+			usageError("unexpected option: " + flag + ". See hbox --help")
+		case action == "" || (action == "spawn" && hasName):
+			if spawn.prompt != "" || strings.TrimSpace(arg) == "" {
+				usageError("pass one non-empty PROMPT as a single quoted argument")
+			}
+			spawn.prompt = arg
+		case action == "spawn" && spawn.repo == "" && strings.ContainsAny(arg, "/:"):
 			spawn.repo = repositoryURL(arg)
 			if spawn.repo == "" {
 				usageError("expected owner/repo, https://host/path or git@host:path")
 			}
-		case action == "list" || hasName || (!end && strings.HasPrefix(arg, "-")):
+		case action == "list" || hasName:
 			usageError("unexpected argument: " + arg)
 		default:
 			name = arg
@@ -205,10 +212,6 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			cmd.Args = append(cmd.Args, "--names")
 		}
 		return execute(cmd)
-	}
-	// codex exec treats a lone dash as a request to read stdin.
-	if spawn.detach && (spawn.task == "" || spawn.task == "-") {
-		usageError("--detach requires -m or --task with explicit text")
 	}
 	if spawn.dirty && (spawn.empty || spawn.repo != "") {
 		usageError("--dirty requires a local project")
@@ -281,7 +284,7 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 		case action == "" && spawn.dirty:
 			return fmt.Errorf("%s already exists. Nothing uploaded. Run hbox to return or hbox spawn NEW-NAME --dirty for a new session", match)
 		case action == "" && len(args) > 0:
-			return fmt.Errorf("%s already exists. -m/--task, --detach, --size and --image require a new session. "+
+			return fmt.Errorf("%s already exists. A prompt, --size and --image require a new session. "+
 				"Run hbox to return or hbox spawn NEW-NAME to start another", match)
 		default:
 			name = match
@@ -292,6 +295,7 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 	}
 	var box sandboxInfo
 	var w window
+	var windowErr error
 	if action != "spawn" {
 		box, err = gw.managed(context.Background(), name)
 		if err != nil {
@@ -303,20 +307,18 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			}
 		}
 	}
-	if (action == "spawn" && !spawn.detach) || action == "attach" {
-		w, err = windowArgs()
-		if err != nil {
-			return err
-		}
+	if action == "spawn" || action == "attach" {
+		// Remember the user's window before the upload. A missing GUI must
+		// not prevent remote work from starting.
+		w, windowErr = windowArgs()
 	}
 	if action == "spawn" || action == "collect" {
 		box, err = gw.transfer(action, name, box, spawn, into)
 		if err != nil || action == "collect" {
 			return err
 		}
-		if !spawn.detach {
-			fmt.Println("Reconnect with: hbox attach", name)
-		}
+		fmt.Println("Check with: hbox status", name)
+		fmt.Println("Reconnect with: hbox attach", name)
 	}
 	switch action {
 	case "status":
@@ -353,16 +355,9 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 		return nil
 	case "destroy":
 		return gw.destroy(name, box)
-	default:
-		if err := gw.connect(name, action != "shell", spawn); err != nil {
+	case "shell":
+		if err := gw.connect(name, false, ""); err != nil {
 			return err
-		}
-		if spawn.detach {
-			fmt.Println("Check the task with: hbox status", name)
-			return nil
-		}
-		if action != "shell" {
-			return w.openDevice(gw, name, box.ID)
 		}
 		path, err := exec.LookPath("herdr-core")
 		if err != nil {
@@ -370,6 +365,25 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 		}
 		return syscall.Exec(path, []string{"herdr-core", "attach", "hbox-" + name + "/shell"}, os.Environ())
 	}
+	if action == "spawn" {
+		if err := gw.connect(name, true, spawn.prompt); err != nil {
+			return err
+		}
+		fmt.Println("Codex started on", name)
+	} else if err := gw.machine(name, false); err != nil {
+		return err
+	}
+	if windowErr == nil {
+		windowErr = w.openDevice(gw, name, box.ID)
+	}
+	if windowErr != nil {
+		err := fmt.Errorf("cannot open Herdr: %w. Check hbox status %s or hbox shell %s", windowErr, name, name)
+		if action == "attach" {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "Warning: %v. Retry hbox attach %s. Do not repeat spawn.\n", err, name)
+	}
+	return nil
 }
 
 func (box sandboxInfo) printFailure() {

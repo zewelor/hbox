@@ -200,35 +200,34 @@ func TestArguments(test *testing.T) {
 		cli(t, "", 2, "destroy", name)
 	}
 	cli(t, "", 2, "attach")
-	cli(t, "", 2, "--task", "first", "-m", "again")
-	cli(t, "", 2, "spawn", "-m", "first", "--task=again")
-	cli(t, "", 2, "--detach")
-	cli(t, "", 2, "--detach", "-m=-")
+	for _, flag := range []string{"-d", "--detach", "--exec", "-m", "--task", "--task=private"} {
+		_, msg := cli(t, "", 2, "spawn", "demo", flag, "private")
+		contains(t, msg, "PROMPT")
+		excludes(t, msg, "private")
+	}
+	for _, args := range [][]string{
+		{""}, {"  "}, {"one", "two"}, {"--", "one", "two"},
+		{"spawn", "demo", " "}, {"spawn", "demo", "first", "second"},
+		{"spawn", "org/repo", "demo", "first", "second"}, {"attach", "demo", "prompt"},
+	} {
+		cli(t, "", 2, args...)
+	}
 	cli(t, "", 2, "--size", "XXL")
 	cli(t, "", 2, "--image", "--task", "text")
 	cli(t, "", 2, "--empty")
-	cli(t, "", 2, "-m")
-	cli(t, "", 2, "-m", " ")
-	cli(t, "", 2, "-m", "first", "-m", "second")
-	cli(t, "", 2, "spawn", "demo", "-m")
-	cli(t, "", 2, "attach", "demo", "-m", "task")
 	cli(t, "", 2, "spawn", "--names")
 	cli(t, "", 2, "spawn", "demo", "--size", "XL")
 	cli(t, "", 2, "spawn", "demo", "--size", "S", "--size", "L")
 	cli(t, "", 2, "spawn", "demo", "--image")
 	cli(t, "", 2, "spawn", "demo", "--image", "--empty")
 	cli(t, "", 2, "attach", "demo", "--image", "example.org/codex")
-	cli(t, "", 2, "spawn", "demo", "--task", " \n")
-	cli(t, "", 2, "spawn", "demo", "--task", "one", "--task", "two")
-	cli(t, "", 2, "spawn", "demo", "--detach")
-	cli(t, "", 2, "spawn", "demo", "--detach", "--task=-")
-	cli(t, "", 2, "attach", "demo", "--task", "one")
-	cli(t, "", 2, "attach", "demo", "--detach")
 	cli(t, "", 2, "list", "demo")
 	out, _ := cli(t, "", 0, "--help")
-	contains(t, out, "exactly one", "mTLS", "openshell gateway select", "-m", "--task", "--detach", "--image", "--size")
+	contains(t, out, "exactly one", "mTLS", "openshell gateway select", "PROMPT", "--image", "--size")
+	excludes(t, out, "--task", "--exec", "--detach")
 	out, _ = cli(t, "", 0, "spawn", "--help")
-	contains(t, out, "--empty", "-m", "--task", "--detach", "--image", "--size")
+	contains(t, out, "--empty", "PROMPT", "--image", "--size")
+	excludes(t, out, "--task", "--exec", "--detach")
 	for _, action := range []string{"collect", "destroy"} {
 		out, _ = cli(t, "", 0, action, "--help")
 		contains(t, out, "[name]", "worktree")
@@ -358,6 +357,7 @@ esac`)
 		{`{"terminals":[{"name":"codex","state":"finished","exit_code":0}]}`, "codex finished (exit 0)\nshell missing"},
 		{`{"terminals":[{"name":"codex","state":"finished","exit_code":9,"status":"done"}]}`, "codex finished (exit 9)\nshell missing"},
 		{`{"terminals":[{"name":"codex","state":"live"},{"name":"codex","state":"finished","exit_code":0}]}`, "codex live\nshell missing"},
+		{`{"terminals":[{"name":"codex","address":"t1","state":"finished","exit_code":1},{"name":"codex","address":"t5","state":"finished","exit_code":7}]}`, "codex ambiguous\nshell missing"},
 	} {
 		t.env["LIVE"] = tc.live
 		out, _ := cli(t, "", 0, "status", "demo")
@@ -386,8 +386,10 @@ func TestProcessErrors(test *testing.T) {
 	tool(t, "openshell", "echo invalid")
 	_, stderr = cli(t, "", 1, "status", "demo")
 	contains(t, stderr, "openshell")
+	tool(t, "openshell", `echo "$BOX"`)
+	setupMachine(t)
 	tool(t, "sheprd", `echo '{"error":{"message":"No active client"}}'; exit 2`)
-	_, stderr = cli(t, "", 1, "spawn", "--empty", "demo")
+	_, stderr = cli(t, "", 1, "attach", "demo")
 	contains(t, stderr, "No active client")
 }
 

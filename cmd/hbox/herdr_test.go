@@ -108,12 +108,13 @@ func setupGUI(test *testing.T) *fixture {
  *"sandbox create"*) touch created;;
  *"sandbox get"*) echo "$BOX";;
  *"ssh-config"*) `+sshConfig+`;;
+ *"mkdir -p /sandbox/work") ;;
  *"hc ls"*)
-    if [[ "$MODE" == new && ! -f sent ]]; then echo '{"terminals":[]}'
-    elif [[ "$MODE" == finished && "$*" == *" --all" ]]; then echo '{"terminals":[{"name":"codex","state":"finished"}]}'
+    if [[ ! -f "$HOME/codex.args" && ("$MODE" == new || "$MODE" == "host failed" || "$MODE" == "no window") ]]; then echo '{"terminals":[]}'
+    elif [[ "$MODE" == finished && "$*" == *" --all" ]]; then echo '{"terminals":[{"name":"codex","address":"t7","state":"finished","exit_code":7}]}'
     elif [[ "$MODE" == finished ]]; then echo '{"terminals":[]}'
     elif [[ "$MODE" == unnamed ]]; then echo '{"terminals":[{"name":null,"state":"live"}]}'
-    else echo '{"terminals":[{"name":"codex"},{"name":"shell"}]}'; fi;;
+    else echo '{"terminals":[{"name":"codex","address":"t7","state":"live"},{"name":"shell","state":"live"}]}'; fi;;
  *CODEX_AUTH_ACCESS_TOKEN*) ;;
  *) exit 99;;
 esac`)
@@ -128,6 +129,8 @@ case "$*" in
    if [[ "$*" == *" --name codex -- "* ]]; then
      while [[ "$1" != codex || "$2" != --no-daemon ]]; do shift; done
      printf '%s\0' "$@" >> "$HOME/codex.args"
+   elif [[ "$*" == *" --name shell -- "* ]]; then
+     exit "${SHELL_EXIT:-0}"
    fi;;
  "get hbox-demo/t1") touch queried; exit 9;;
  "get hbox-demo/t2") agent /usr/bin/hc codex;;
@@ -136,8 +139,8 @@ case "$*" in
     elif [[ "$MODE" == unconfirmed ]]; then
       if [[ -f queried ]]; then exit 8; fi
       touch queried; agent hc shell
-    else agent hc codex; fi;;
- "send hbox-demo/t3 hc attach codex")
+    else echo '{"foreground":{"argv":["bash","-c","script","hbox-view","t7"]}}'; fi;;
+ "send hbox-demo/t3 bash -c "*" hbox-view t7")
     # Typing in the focused tab leaves Bash's foreground process unchanged.
     if [[ -f focused ]]; then echo "would submit: yw$3" >&2; exit 96; fi
     touch sent;;
@@ -159,7 +162,7 @@ case "$1 $2" in
      if [[ ! -f queried || "$MODE" == stays ]]; then tab 1 other; echo ,; fi
      tab 2 other
    elif [[ -f space ]]; then
-     tab 2 other; echo ,; tab 3 mine
+     tab 3 mine
      if [[ -f second ]]; then echo ,; tab 4 mine; fi
    fi
    echo ']';;
@@ -206,7 +209,7 @@ func TestSpawnKeepsWindow(test *testing.T) {
 	contains(t, calls, "--via "+viaTarget, "sandbox ssh-config -g dev-west --workspace default demo")
 	contains(t, read(t, entry), "ssh-proxy --gateway-name dev-west --name demo --workspace default")
 	contains(t, calls, "--name codex -- env SSL_CERT_FILE=", "codex --no-daemon --approve-for-me\n",
-		"--name shell -- bash -i\n", "herdr-core send hbox-demo/t3 hc attach codex", "sheprd run new_core_terminal")
+		"--name shell -- bash -i\n", "herdr-core send hbox-demo/t3 bash -c", "hbox-view t7", "sheprd run new_core_terminal")
 	if strings.Count(calls, "herdr-core send") != 1 || !strings.HasSuffix(calls, "sheprd tab focus 9007199254740993 --window 1000000 --json\n") {
 		t.Fatal(calls)
 	}
@@ -216,7 +219,7 @@ func TestSpawnTask(test *testing.T) {
 	test.Parallel()
 	t := setupGUI(test)
 	task := "--help 'zrób' \"test\" $HOME $(touch unexpected)\nDrugi wiersz."
-	out, stderr := cli(t, "", 0, "spawn", "--empty", "demo", "--task="+task)
+	out, stderr := cli(t, "", 0, "spawn", "--empty", "demo", "--", task)
 	checkMessage(t, task)
 	absent(t, "unexpected")
 	excludes(t, out+stderr, task)
@@ -231,15 +234,82 @@ func TestSpawnTask(test *testing.T) {
 	excludes(t, read(t, "calls"), "herdr-core run", task)
 }
 
-func TestDetachedTask(test *testing.T) {
+func TestNamedPrompt(test *testing.T) {
 	test.Parallel()
 	t := setupGUI(test)
-	task := "Summarize this empty workspace."
-	out, _ := cli(t, "", 0, "spawn", "--empty", "demo", "--task", task, "-d")
-	contains(t, out, "hbox status demo")
-	check(t, read(t, "codex.args"), "codex\x00--no-daemon\x00exec\x00--approve-for-me\x00--skip-git-repo-check\x00--\x00"+task+"\x00")
-	excludes(t, read(t, "calls"), "sheprd", "ssh-config", "herdr-core send", "--name shell")
-	absent(t, entry)
+	const prompt = "Review src/foo.go: don't edit it."
+	out, _ := cli(t, "", 0, "spawn", "--empty", "demo", prompt)
+	contains(t, out, "hbox status demo", "hbox attach demo")
+	checkMessage(t, prompt)
+	contains(t, read(t, "calls"), "sheprd tab focus", "herdr-core send", "--name shell")
+}
+
+func TestShellFailureAfterPrompt(test *testing.T) {
+	test.Parallel()
+	t := setupGUI(test)
+	t.env["SHELL_EXIT"] = "7"
+	out, msg := cli(t, "", 0, "spawn", "--empty", "demo", "review")
+	checkMessage(t, "review")
+	contains(t, out, "Codex started on demo")
+	contains(t, msg, "herdr-core run failed (7)", "hbox shell demo")
+	contains(t, read(t, "calls"), "sheprd tab focus")
+
+	// Starting Bash explicitly still fails if the terminal cannot start.
+	t = setupGUI(test)
+	t.env["SHELL_EXIT"] = "7"
+	_, msg = cli(t, "", 1, "shell", "demo")
+	contains(t, msg, "herdr-core run failed (7)")
+}
+
+func TestUnresponsiveWindow(test *testing.T) {
+	test.Parallel()
+	t := setupGUI(test)
+	tool(t, "sheprd", "exec sleep 4")
+	out, msg := cli(t, "", 0, "spawn", "--empty", "demo", "run once")
+	contains(t, out, "Codex started on demo")
+	contains(t, msg, "timed out", "hbox attach demo")
+}
+
+func TestOpenFailureKeepsTask(test *testing.T) {
+	test.Parallel()
+	for _, mode := range []string{"no window", "host failed"} {
+		test.Run(mode, func(test *testing.T) {
+			t := setupGUI(test)
+			tool(t, "sheprd", `if [[ "$1" == window && "$MODE" == "host failed" ]]; then echo '[{"id":1}]'; exit; fi
+echo '{"error":{"message":"No GUI"}}'; exit 3`)
+			t.env["MODE"] = mode
+			out, msg := cli(t, "", 0, "spawn", "--empty", "demo", "only once")
+			contains(t, out, "hbox status demo", "hbox attach demo")
+			contains(t, msg, "No GUI", "hbox shell demo")
+			calls := read(t, "calls")
+			if strings.Count(calls, "only once") != 1 {
+				t.Fatal(calls)
+			}
+			excludes(t, calls, "sandbox delete")
+		})
+	}
+}
+
+func TestAttachMissing(test *testing.T) {
+	test.Parallel()
+	t := setupGUI(test)
+	_, msg := cli(t, "", 1, "attach", "demo")
+	contains(t, msg, "hbox status demo", "hbox shell demo")
+	excludes(t, read(t, "calls"), "herdr-core run", "herdr-core send", "space create", "CODEX_AUTH_ACCESS_TOKEN")
+}
+
+func TestAttachFinished(test *testing.T) {
+	test.Parallel()
+	t := setupGUI(test)
+	t.env["MODE"] = "finished"
+	cli(t, "", 0, "attach", "demo")
+	cli(t, "", 0, "attach", "demo")
+	calls := read(t, "calls")
+	contains(t, calls, "hc ls --json --all", "hbox-view t7", "sheprd tab focus")
+	excludes(t, calls, "herdr-core run", "CODEX_AUTH_ACCESS_TOKEN")
+	if strings.Count(calls, "space create") != 1 || strings.Count(calls, "herdr-core send") != 1 {
+		t.Fatal(calls)
+	}
 }
 
 func TestAttachBusy(test *testing.T) {
@@ -249,6 +319,7 @@ func TestAttachBusy(test *testing.T) {
 		`{"argv":["/bin/bash"],"state":"live","foreground":{"argv":["vim","draft.txt"]}}`,
 	} {
 		t := setupGUI(test)
+		t.env["MODE"] = "busy"
 		t.env["BASH_INFO"] = info
 		_, stderr := cli(t, "", 1, "attach", "demo")
 		contains(t, stderr, "fresh remote Bash")
@@ -274,7 +345,7 @@ func TestAttachmentTimeout(t *testing.T) {
 		bash := terminal{Argv: []string{"/bin/bash"}, State: "live", PID: 5}
 		start := time.Now()
 		err := waitFor("Codex attachment timed out", func(context.Context) (bool, error) {
-			return bash.attached(), nil
+			return bash.attached("t7"), nil
 		})
 		if err == nil || err.Error() != "Codex attachment timed out" || time.Since(start) < 20*time.Second {
 			t.Fatalf("unattached Bash after %s: %v", time.Since(start), err)
@@ -325,9 +396,59 @@ func TestMessageWithExistingTerminal(test *testing.T) {
 		test.Run(mode, func(test *testing.T) {
 			t := setupGUI(test)
 			t.env["MODE"] = mode
-			_, stderr := cli(t, "", 1, "spawn", "-m", "private task", "--empty", "demo")
+			_, stderr := cli(t, "", 1, "spawn", "--empty", "demo", "private task")
 			contains(t, stderr, "terminal")
 			excludes(t, read(t, "calls"), "private task", "herdr-core run", "herdr-core send")
+		})
+	}
+}
+
+func TestViewResult(test *testing.T) {
+	test.Parallel()
+	for _, mode := range []string{"finished", "exits during attach", "detached", "history missing", "invalid state"} {
+		test.Run(mode, func(test *testing.T) {
+			t := setup(test)
+			t.env["MODE"] = mode
+			tool(t, "hc", `case "$*" in
+ "get t7")
+   if [[ "$MODE" == "invalid state" ]]; then echo '{}'
+   elif [[ "$MODE" == detached || ( "$MODE" == "exits during attach" && ! -f ended ) ]]; then
+     echo '{"state":"live"}'
+   else echo '{"state":"finished","exit_code":7}'; fi;;
+ "attach --history 1000 t7") touch ended; [[ "$MODE" == detached ]] || exit 11;;
+ "read t7 --lines 1000")
+   [[ "$MODE" != "history missing" ]] || exit 3
+   echo 'saved task output';;
+ *) exit 99;;
+esac`)
+			tool(t, "codex", `echo "continuing $*"`)
+			cmd := t.command(".", "bash", "-c", viewScript, "hbox-view", "t7")
+			cmd.Stdin = strings.NewReader("\n")
+			out, err := cmd.CombinedOutput()
+			if mode == "invalid state" {
+				if err == nil {
+					t.Fatal("invalid state treated as finished")
+				}
+				excludes(t, string(out), "Codex finished")
+				return
+			}
+			if mode == "history missing" {
+				if err == nil {
+					t.Fatal("missing history reported as success")
+				}
+				contains(t, string(out), "history")
+				excludes(t, read(t, "calls"), "codex ")
+				return
+			}
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			if mode == "detached" {
+				excludes(t, string(out), "finished", "saved task output")
+				return
+			}
+			contains(t, string(out), "saved task output", "Codex finished (exit 7)")
+			excludes(t, read(t, "calls"), "codex ")
 		})
 	}
 }

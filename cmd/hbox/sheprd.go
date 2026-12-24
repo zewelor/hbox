@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -53,7 +55,12 @@ func windowArgs() (window, error) {
 		Active bool
 		ID     identifier
 	}
-	if err := gui(context.Background(), &windows, "window", "list"); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := gui(ctx, &windows, "window", "list"); err != nil {
+		if ctx.Err() != nil {
+			return "", errors.New("window lookup in Sheprd timed out")
+		}
 		return "", err
 	}
 	for _, w := range windows {
@@ -101,12 +108,22 @@ func (w window) tabs(ctx context.Context, host string) ([]tab, error) {
 	return slices.DeleteFunc(tabs, func(t tab) bool { return t.Host != host || t.Kind != "core_terminal" }), nil
 }
 
-func (t terminal) attached() bool {
+//go:embed view.sh
+var viewScript string
+
+var terminalAddress = regexp.MustCompile(`^t[0-9a-z]+$`)
+
+func (t terminal) attached(target string) bool {
 	if t.Foreground == nil {
 		return false
 	}
 	args := t.Foreground.Argv
-	return len(args) == 3 && filepath.Base(args[0]) == "hc" && args[1] == "attach" && args[2] == "codex"
+	// Recognize tabs opened by older launchers too.
+	if len(args) == 3 && filepath.Base(args[0]) == "hc" && args[1] == "attach" && args[2] == "codex" {
+		return true
+	}
+	return len(args) == 5 && filepath.Base(args[0]) == "bash" && args[1] == "-c" &&
+		args[3] == "hbox-view" && args[4] == target
 }
 
 func info(ctx context.Context, address string) (terminal, error) {
@@ -117,6 +134,14 @@ func info(ctx context.Context, address string) (terminal, error) {
 
 func (w window) openDevice(gw gateway, name, uid string) error {
 	ctx := context.Background()
+	terms, err := gw.terminals(ctx, name, "--all")
+	if err != nil {
+		return err
+	}
+	target := terms["codex"].Address
+	if !terminalAddress.MatchString(target) {
+		return errors.New("missing or ambiguous Codex terminal history")
+	}
 	host, err := gw.device(name, uid, false)
 	if err != nil {
 		return err
@@ -160,14 +185,14 @@ func (w window) openDevice(gw gateway, name, uid string) error {
 			}
 			continue
 		}
-		if term.attached() {
+		if term.attached(target) {
 			return w.call(ctx, nil, "tab", "focus", string(t.ID))
 		}
 	}
-	return w.createSpace(ctx, gw, name, host, alias)
+	return w.createSpace(ctx, host, alias, target)
 }
 
-func (w window) createSpace(ctx context.Context, gw gateway, name, host, alias string) error {
+func (w window) createSpace(ctx context.Context, host, alias, target string) error {
 	// Only space create identifies the intended terminal. Other shells may
 	// appear concurrently, so never send text to a guessed tab.
 	var space struct {
@@ -179,7 +204,7 @@ func (w window) createSpace(ctx context.Context, gw gateway, name, host, alias s
 		return err
 	}
 	if space.Host != host {
-		return fmt.Errorf("the active Sheprd host changed. Retry hbox attach %s", name)
+		return fmt.Errorf("the active Sheprd host changed while opening %s", alias)
 	}
 	first := space.Pane[strings.LastIndex(space.Pane, ":")+1:]
 	if first == "" || space.Workspace == "" {
@@ -215,17 +240,13 @@ func (w window) createSpace(ctx context.Context, gw gateway, name, host, alias s
 		(term.Foreground != nil && (term.PID <= 0 || term.Foreground.PID != term.PID)) {
 		return fmt.Errorf("expected a fresh remote Bash on %s", alias)
 	}
-	if _, err := output(command("herdr-core", "send", address, "hc attach codex")); err != nil {
+	view := "bash -c '" + strings.ReplaceAll(viewScript, "'", "'\\''") + "' hbox-view " + target
+	if _, err := output(command("herdr-core", "send", address, view)); err != nil {
 		return err
 	}
-	err = waitFor("Could not confirm Codex attachment. Check hbox status "+name+".", func(ctx context.Context) (bool, error) {
+	err = waitFor("Could not confirm Codex view on "+alias+".", func(ctx context.Context) (bool, error) {
 		term, err := info(ctx, address)
-		if err != nil || !term.attached() {
-			return false, err
-		}
-		live, err := gw.terminals(ctx, name)
-		_, ok := live["codex"]
-		return ok, err
+		return term.attached(target), err
 	})
 	if err != nil {
 		return err

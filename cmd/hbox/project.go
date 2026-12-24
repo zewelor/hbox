@@ -21,9 +21,9 @@ var policy []byte
 const defaultImage = "ghcr.io/zewelor/codex:latest"
 
 type spawnOptions struct {
-	repo, image, size, task string
-	root, key, gitDir       string
-	empty, detach, dirty    bool
+	repo, image, size, prompt string
+	root, key, gitDir         string
+	empty, dirty              bool
 }
 
 var sizes = map[string]struct{ cpu, memory string }{
