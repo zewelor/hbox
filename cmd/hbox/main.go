@@ -148,10 +148,10 @@ name defaults to the repository name or local Git root name.
 
 Collect commits and uncommitted work from disk, including deletions and
 non-ignored new files. Review against the uploaded base. Wait for edits to finish.
-Omit name for this worktree's only session. Outside a repository, specify a name
-to create or reuse a private copy under $XDG_DATA_HOME/hbox/reviews
-(default ~/.local/share/hbox/reviews). hbox destroy keeps the copy.
---into  Create a new repository at the base commit.`)
+Omit name for this worktree's only session. Outside Git, hbox collect demo
+creates ./demo. If it already exists, repeat the command inside your earlier
+copy or choose a new directory with --into.
+--into  Create a new repository at the base commit in the specified directory.`)
 			case "destroy":
 				fmt.Println(`usage: hbox destroy [name]
 

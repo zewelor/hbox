@@ -95,14 +95,18 @@ blocker, test status and recovery steps.
   until the user has accounted for any omitted versions.
 - In the original worktree, run `hbox collect NAME`. A named collect in
   another clone with the launch commit imports into that clone.
-- Without a local clone, run `hbox collect NAME` outside Git. Repeat there
-  or elsewhere outside Git to reuse the private session copy. Report its
-  path and explain that `hbox destroy` keeps it. The user should remove it
-  manually only after saving needed work elsewhere.
-- For a user-selected new directory, run `hbox collect NAME --into NEW_DIR`.
-  If the CLI lacks automatic copies or refuses the destination, ask for a
-  new directory before using this option. For later transfers run
-  `hbox collect NAME` inside that copy without `--into`.
+- Outside Git, check `hbox collect --help`. If it says that collecting
+  `demo` creates `./demo`, run `hbox collect NAME` to create `./NAME`.
+  Otherwise, or if the repository lacks the launch commit, ask the user
+  for a new directory. For any user-selected new directory, run
+  `hbox collect NAME --into NEW_DIR`.
+- If the destination already exists, leave it untouched. Enter it only
+  if you know it is the intended earlier copy. Otherwise ask the user
+  for a new directory for `--into`.
+- Report the copy's path and explain that `hbox destroy` keeps it. The user
+  should remove it manually only after saving needed work elsewhere.
+  For later transfers, run `hbox collect NAME` inside the copy, including
+  one created by v0.6.0.
 
 ### Verify the result
 

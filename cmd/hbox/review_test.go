@@ -14,23 +14,26 @@ func outsideSession(test *testing.T) *fixture {
 	return t
 }
 
-func TestAutomaticReview(test *testing.T) {
+func TestCollectOutsideRepository(test *testing.T) {
 	test.Parallel()
 	t := outsideSession(test)
-	data := t.home + "/agent's $data"
-	t.env["XDG_DATA_HOME"] = data
-	dest := data + "/hbox/reviews/demo-" + testGateway.deviceKey(uid)
+	dest := t.path("demo")
+	t.env["XDG_DATA_HOME"] = t.path("data")
 	base := git(t, "Demo", "rev-parse", "HEAD")
 	work := t.home + "/sandbox/work"
 	put(t, work+"/file", "committed")
 	git(t, work, "add", "file")
 	git(t, work, "commit", "-qm", "result")
 	put(t, work+"/extra", "pending")
-	collect := func() string {
+	collect := func(prefix string) string {
 		t.Helper()
 		out, msg := cli(t, "", 0, "collect", "demo")
-		contains(t, msg, "Saved review copy in "+dest+"\n", "hbox destroy", "manually", "elsewhere")
-		contains(t, out, "Review with: git -C '", " diff "+base+" refs/hbox/demo/")
+		if t.dir == t.home {
+			contains(t, msg, "Saved review copy in demo")
+		} else {
+			excludes(t, msg, "Saved review copy")
+		}
+		contains(t, out, "Review with: "+prefix+" diff "+base+" refs/hbox/demo/")
 		diff, err := t.command(".", "bash", "-ec", strings.TrimPrefix(out, "Review with: ")).CombinedOutput()
 		if err != nil {
 			t.Fatalf("review: %v: %s", err, diff)
@@ -39,7 +42,9 @@ func TestAutomaticReview(test *testing.T) {
 		fields := strings.Fields(out)
 		return fields[len(fields)-1]
 	}
-	first := collect()
+	first := collect("git -C 'demo'")
+	absent(t, ".git")
+	absent(t, "data/hbox")
 	info, err := os.Stat(dest)
 	if err != nil || info.Mode().Perm() != 0700 {
 		t.Fatalf("private copy: %v %v", info, err)
@@ -53,10 +58,10 @@ func TestAutomaticReview(test *testing.T) {
 	git(t, dest, "add", "extra")
 	put(t, dest+"/extra", "local")
 	index := read(t, dest+"/.git/index")
-	t.dir = t.TempDir()
+	t.dir = dest
 	put(t, work+"/extra", "pending again")
 	tool(t, "git", `exec /usr/bin/git "$@"`)
-	second := collect()
+	second := collect("git")
 	contains(t, read(t, t.home+"/calls"), "\ngit bundle create - HEAD ^"+base+"\n")
 	check(t, git(t, dest, "show", first+":extra"), "pending")
 	check(t, git(t, dest, "show", second+":extra"), "pending again")
@@ -73,124 +78,94 @@ func TestReviewSessionChanged(test *testing.T) {
 	for _, stage := range []string{"first", "retry"} {
 		test.Run(stage, func(test *testing.T) {
 			t := outsideSession(test)
-			root := t.home + "/.local/share/hbox/reviews/demo-"
-			old := root + testGateway.deviceKey(uid)
-			next := root + testGateway.deviceKey("another")
+			dest := t.path("demo")
 			var refs string
 			if stage == "retry" {
 				put(t, "sandbox/work/file", "original")
 				cli(t, "", 0, "collect", "demo")
-				refs = git(t, old, "show-ref")
+				t.dir = dest
+				refs = git(t, dest, "show-ref")
 			}
 			// The name and launch commit stay the same while exec switches sessions.
-			put(t, "next-id", "another")
-			put(t, "sandbox/work/file", "replacement")
+			put(t, t.home+"/next-id", "another")
+			put(t, t.home+"/sandbox/work/file", "replacement")
 			out, msg := cli(t, "", 1, "collect", "demo")
 			check(t, out, "")
 			contains(t, msg, "Sandbox changed")
 			excludes(t, msg, "Saved review copy")
-			absent(t, next)
 			if stage == "retry" {
-				check(t, git(t, old, "show-ref"), refs)
+				check(t, git(t, dest, "show-ref"), refs)
 			} else {
-				absent(t, old)
+				absent(t, dest)
 			}
-			cli(t, "", 0, "collect", "demo")
-			ref := git(t, next, "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
-			check(t, git(t, next, "show", ref+":file"), "replacement")
 		})
 	}
 }
 
-func checkNoReviews(t *fixture) {
-	t.Helper()
-	entries, err := os.ReadDir(t.home + "/.local/share/hbox/reviews")
-	if err != nil && !os.IsNotExist(err) || len(entries) != 0 {
-		t.Fatalf("review files left behind: %v, %v", entries, err)
+func TestCollectCollision(test *testing.T) {
+	test.Parallel()
+	for _, kind := range []string{"empty", "file", "symlink", "clone"} {
+		test.Run(kind, func(test *testing.T) {
+			t := outsideSession(test)
+			put(t, "sandbox/work/file", "pending")
+			switch kind {
+			case "empty":
+				if err := os.Mkdir(t.path("demo"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			case "file":
+				put(t, "demo", "keep")
+			case "symlink":
+				if err := os.Symlink("missing", t.path("demo")); err != nil {
+					t.Fatal(err)
+				}
+			case "clone":
+				git(t, ".", "clone", "-q", "Demo", "demo")
+			}
+			before, err := os.Lstat(t.path("demo"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			put(t, "calls", "")
+			out, msg := cli(t, "", 1, "collect", "demo")
+			check(t, out, "")
+			contains(t, msg, "demo already exists", "inside", "hbox collect demo", "--into")
+			excludes(t, read(t, "calls"), "sandbox exec")
+			after, err := os.Lstat(t.path("demo"))
+			if err != nil || !os.SameFile(before, after) {
+				t.Fatalf("destination replaced or removed: %v", err)
+			}
+			if kind == "clone" {
+				check(t, git(t, "demo", "for-each-ref", "refs/hbox"), "")
+			}
+		})
+	}
+}
+
+func TestCollectLateCollision(test *testing.T) {
+	test.Parallel()
+	t := outsideSession(test)
+	put(t, "sandbox/work/file", "pending")
+	tool(t, "git", `if [[ "$1" == switch ]]; then mkdir "$HOME/demo"; fi
+exec /usr/bin/git "$@"`)
+	out, msg := cli(t, "", 1, "collect", "demo")
+	check(t, out, "")
+	contains(t, msg, "inside", "hbox collect demo", "--into")
+	if entries, err := os.ReadDir(t.path("demo")); err != nil || len(entries) != 0 {
+		t.Fatalf("expected empty destination: %v, %v", entries, err)
 	}
 }
 
 func TestReviewDestination(test *testing.T) {
 	test.Parallel()
 	t := outsideSession(test)
-	dest := t.home + "/.local/share/hbox/reviews/demo-" + testGateway.deviceKey(uid)
 	_, msg := cli(t, "", 1, "collect", "demo")
 	contains(t, msg, "No changes")
-	checkNoReviews(t)
+	absent(t, "demo")
 	put(t, "sandbox/work/file", "pending")
 	t.env["TRUNCATE_BUNDLE"] = "1"
 	cli(t, "", 1, "collect", "demo")
-	checkNoReviews(t)
-	delete(t.env, "TRUNCATE_BUNDLE")
-	t.env["XDG_DATA_HOME"] = "relative"
-	cli(t, "", 0, "collect", "demo")
-	absent(t, "relative")
-	t.env["XDG_DATA_HOME"] = ""
-	cli(t, "", 0, "collect", "demo")
-	moved := dest + "-moved"
-	put(t, "sandbox/work/file", "changed")
-	before := git(t, dest, "show-ref")
-	reject := func() {
-		t.Helper()
-		_, msg := cli(t, "", 1, "collect", "demo")
-		contains(t, msg, "hbox collect demo --into ./review")
-		check(t, git(t, moved, "show-ref"), before)
-	}
-	original := git(t, dest, "config", "hbox.review")
-	git(t, dest, "config", "hbox.review", "different")
-	_, msg = cli(t, "", 1, "collect", "demo")
-	contains(t, msg, "hbox collect demo --into ./review")
-	check(t, git(t, dest, "show-ref"), before)
-	git(t, dest, "config", "hbox.review", original)
-	if err := os.Rename(dest, moved); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(moved, dest); err != nil {
-		t.Fatal(err)
-	}
-	reject()
-	if err := os.Remove(dest); err != nil {
-		t.Fatal(err)
-	}
-	git(t, ".", "clone", "-q", "Demo", dest)
-	if err := os.Chmod(dest, 0700); err != nil {
-		t.Fatal(err)
-	}
-	reject()
-	check(t, git(t, dest, "for-each-ref", "refs/hbox"), "")
-	if err := os.Rename(dest+"/.git/config", dest+"/.git/config.old"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(moved+"/.git/config", dest+"/.git/config"); err != nil {
-		t.Fatal(err)
-	}
-	reject()
-	check(t, git(t, dest, "for-each-ref", "refs/hbox"), "")
-	if err := os.Rename(dest+"/.git", dest+"/saved"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(moved+"/.git", dest+"/.git"); err != nil {
-		t.Fatal(err)
-	}
-	reject()
-}
-
-func TestReviewMissingBase(test *testing.T) {
-	test.Parallel()
-	t := outsideSession(test)
-	put(t, "sandbox/work/file", "pending")
-	cli(t, "", 0, "collect", "demo")
-	dest := t.home + "/.local/share/hbox/reviews/demo-" + testGateway.deviceKey(uid)
-	// Keep the session config and refs but simulate a lost object store.
-	objects := dest + "/.git/objects"
-	if err := os.Rename(objects, objects+".old"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(objects+"/pack", 0700); err != nil {
-		t.Fatal(err)
-	}
-	_, msg := cli(t, "", 1, "collect", "demo")
-	contains(t, msg, "cannot verify review base", "hbox collect demo --into ./review")
+	absent(t, "demo")
 }
 
 func TestReviewDiscovery(test *testing.T) {
@@ -228,37 +203,10 @@ exec /usr/bin/git "$@"`)
 	t.dir = t.home + "/other"
 	_, msg := cli(t, "", 1, "collect", "demo")
 	contains(t, msg, "hbox collect demo --into ./review")
-	absent(t, t.home+"/.local/share/hbox/reviews")
+	absent(t, "demo")
 	cli(t, "", 0, "collect", "demo", "--into", "review")
 	cli(t, "", 1, "collect", "demo", "--into", "review")
 	t.dir = t.path("review")
 	out, _ := cli(t, "", 0, "collect", "demo")
 	contains(t, out, "Review with: git diff ")
-}
-
-func TestRedirectedReview(test *testing.T) {
-	test.Parallel()
-	for _, part := range []string{"refs/hbox", "logs"} {
-		test.Run(part, func(test *testing.T) {
-			t := outsideSession(test)
-			put(t, "sandbox/work/file", "one")
-			cli(t, "", 0, "collect", "demo")
-			dest := t.home + "/.local/share/hbox/reviews/demo-" + testGateway.deviceKey(uid)
-			git(t, dest, "config", "core.logAllRefUpdates", "always")
-			path := dest + "/.git/" + part
-			other := t.TempDir()
-			if err := os.Rename(path, path+".old"); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(other, path); err != nil {
-				t.Fatal(err)
-			}
-			put(t, "sandbox/work/file", "two")
-			_, msg := cli(t, "", 1, "collect", "demo")
-			contains(t, msg, "hbox collect demo --into ./review")
-			if entries, err := os.ReadDir(other); err != nil || len(entries) != 0 {
-				t.Fatalf("redirected writes: %v, %v", entries, err)
-			}
-		})
-	}
 }

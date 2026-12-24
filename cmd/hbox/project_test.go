@@ -436,8 +436,13 @@ func TestInvalidProject(test *testing.T) {
 	contains(t, stderr, "SHA-1")
 	excludes(t, read(t, "calls"), "sandbox create")
 	for _, base := range []string{"", "HEAD", "--help"} {
-		t.env["BOX"] = `{"labels":{"managed-by":"hbox","hbox-base":"` + base + `"}}`
-		cli(t, "", 1, "collect", "demo")
+		t.env["BOX"] = `{"id":"one","labels":{"managed-by":"hbox","hbox-base":"` + base + `"}}`
+		_, msg := cli(t, "", 1, "collect", "demo")
+		if base == "" {
+			contains(t, msg, "no project was sent")
+		} else {
+			contains(t, msg, "invalid sandbox base")
+		}
 	}
 	excludes(t, read(t, "calls"), "sandbox exec")
 }
@@ -540,7 +545,7 @@ esac
 			}
 			_, stderr := cli(t, "", tc.code, args...)
 			if tc.stage == "exec" && tc.signal == "TERM" {
-				checkNoReviews(t)
+				absent(t, "demo")
 			}
 			if tc.stage == "upload" {
 				check(t, git(t, ".", "rev-parse", "refs/hbox-base/demo"), strings.TrimSpace(read(t, "base")))
@@ -671,7 +676,7 @@ git commit -qam result`)
 	git(t, work, "config", "status.showUntrackedFiles", "no")
 	put(t, work+"/extra", "pending")
 	auto, _ := cli(t, "", 0, "collect", "demo")
-	contains(t, auto, "git -C '"+home+"/.local/share/hbox/reviews/")
+	contains(t, auto, "git -C 'demo' diff ")
 	const dest = "agent's review"
 	t.env["GIT_DIR"] = home + "/source/.git"
 	t.env["GIT_WORK_TREE"] = home + "/source"

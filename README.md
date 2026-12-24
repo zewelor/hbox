@@ -372,24 +372,29 @@ After Codex finishes, run this **outside a Git repository**.
 hbox collect demo
 ```
 
-The first successful transfer downloads the full history into a private
-repository under `$XDG_DATA_HOME/hbox/reviews`. If `XDG_DATA_HOME` is unset,
-empty or relative, the directory is `~/.local/share/hbox/reviews`. The copy
-has no remote and starts with detached HEAD at the launch commit. Each
-successful automatic collection prints the full path on stderr. Run the
-printed `git -C … diff …` command to review the result.
+This creates `./demo`, named after the session, even when you run the
+command from your home directory. The new repository has the full history,
+no remote and a detached HEAD at the launch commit. Run the printed
+`git -C 'demo' diff …` command from the same directory to review the result.
 
-Repeat the command from any directory outside Git to reuse the same copy.
-Later transfers exclude history reachable from the launch commit and leave
-earlier refs, HEAD, files and index alone. A new sandbox with the same name
-gets a separate copy. **`hbox destroy` leaves the local copy in place.**
-Remove it manually only after saving any work you need elsewhere.
+For later transfers, run the command **inside the copy**.
 
-Inside a repository, `hbox collect demo` imports into that repository if it
-has the launch commit, even in a different clone. If the commit is missing,
-the automatic copy cannot be verified, or you want a separate destination,
-run `hbox collect demo --into ./review` with a **new** directory. For later
-transfers into that copy, run `hbox collect demo` inside it without `--into`.
+```sh
+cd demo
+hbox collect demo
+```
+
+If `./demo` already exists, hbox leaves it untouched. Enter it only if
+it is your earlier copy. To choose a new directory instead, run
+`hbox collect demo --into ./review`. The destination must be unused,
+even if an existing directory is empty.
+
+Inside any repository with the launch commit, including a review copy
+created by v0.6.0, `hbox collect demo` imports the result there. It skips
+history reachable from the launch commit and preserves earlier refs, HEAD,
+files and the index. If the launch commit is missing, use `--into` with a
+new directory. **`hbox destroy` leaves local copies in place.** Remove them
+manually only after saving any work you need elsewhere.
 
 Sandboxes started with `--empty` have no base commit and cannot use `collect`.
 
@@ -405,7 +410,7 @@ Sandboxes started with `--empty` have no base commit and cannot use `collect`.
 | `hbox status name` | Show the sandbox phase, available exit code and failure details on `Error`, or named terminal states on `Ready`. |
 | `hbox attach name` | Open the sandbox device in Sheprd. |
 | `hbox shell name` | Connect to a persistent Bash separate from the GUI shell. Detach with Ctrl+backslash. |
-| `hbox collect [name] [--into dir]` | Import work here, into a private session copy outside Git, or into a new directory with `--into`. |
+| `hbox collect [name] [--into dir]` | Import into this repository, create `./NAME` outside Git, or choose a new directory with `--into`. |
 | `hbox destroy [name]` | Type the name to confirm deletion of the device, sandbox, and disk. |
 
 ## Troubleshooting

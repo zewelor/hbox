@@ -412,6 +412,11 @@ func bundleHead(cmd *exec.Cmd) (string, error) {
 	return fields[0], nil
 }
 
+func collectCollision(dir, name string) error {
+	return fmt.Errorf("%s already exists. If this is your earlier copy, run hbox collect %s inside it. "+
+		"Otherwise use --into with a new directory", dir, name)
+}
+
 func (gw gateway) collect(ctx context.Context, name string, box sandboxInfo, into string, overrides []string) error {
 	base := box.Labels["hbox-base"]
 	if base == "" {
@@ -420,41 +425,36 @@ func (gw gateway) collect(ctx context.Context, name string, box sandboxInfo, int
 	if !commitID.MatchString(base) {
 		return errors.New("invalid sandbox base commit")
 	}
-	hint := "Try hbox collect " + name + " --into ./review with a new directory"
-	var dir, marker string
+	if box.ID == "" {
+		return errors.New("missing sandbox ID")
+	}
 	if into == "" {
 		outside, err := outsideRepository(ctx)
 		if err != nil {
 			return err
 		}
 		if outside {
-			if box.ID == "" {
-				return errors.New("missing sandbox ID")
-			}
-			key := gw.deviceKey(box.ID)
-			marker = key + ":" + base
-			into, err = reviewPath(name, key)
-			if err != nil {
-				return fmt.Errorf("%w. %s", err, hint)
-			}
-			if _, err := os.Lstat(into); err == nil {
-				dir = into
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("%w. %s", err, hint)
-			}
+			into = name
 		}
 	}
-	create := into != "" && dir == ""
+	var dir string
+	create := into != ""
 	if create {
-		var err error
 		into = filepath.Clean(into)
+		if _, err := os.Lstat(into); err == nil {
+			return collectCollision(into, name)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		var err error
 		dir, err = os.MkdirTemp(filepath.Dir(into), ".hbox-*")
 		if err != nil {
 			return err
 		}
 		defer func() { reportCleanup(os.RemoveAll(dir)) }()
-	} else if dir == "" {
+	} else {
 		if err := execute(commandContext(ctx, "git", "cat-file", "-e", base+"^{commit}")); err != nil {
+			hint := "Try hbox collect " + name + " --into ./review with a new directory"
 			return fmt.Errorf("cannot verify base %s in this repository: %w. %s", base, err, hint)
 		}
 	}
@@ -527,11 +527,9 @@ fi
 	} else if closeErr != nil {
 		return closeErr
 	}
-	// Exec targets a name. Confirm it still belongs to this copy's session before importing.
-	if marker != "" {
-		if err := gw.checkSandbox(ctx, name, box.ID); err != nil {
-			return err
-		}
+	// Exec targets a name. Confirm the session before importing its bundle.
+	if err := gw.checkSandbox(ctx, name, box.ID); err != nil {
+		return err
 	}
 	bundle, err := filepath.Abs(f.Name())
 	if err != nil {
@@ -546,18 +544,6 @@ fi
 		if err := execute(git("init", "-q", "--object-format=sha1")); err != nil {
 			return err
 		}
-		if marker != "" {
-			if err := execute(git("config", "--local", "hbox.review", marker)); err != nil {
-				return err
-			}
-		}
-	} else if marker != "" {
-		if err := verifyReview(ctx, dir, name, marker); err != nil {
-			return fmt.Errorf("cannot reuse %s: %w. %s", dir, err, hint)
-		}
-		if err := execute(git("cat-file", "-e", base+"^{commit}")); err != nil {
-			return fmt.Errorf("cannot verify review base: %w. %s", err, hint)
-		}
 	}
 	// Never check out the agent's changes or accept remote ref names.
 	tip, err := bundleHead(git("bundle", "unbundle", bundle, "HEAD"))
@@ -568,16 +554,6 @@ fi
 		return err
 	}
 	review := "refs/hbox/" + name + "/" + tip
-	if marker != "" && !create {
-		log := filepath.Join(dir, ".git", "logs", review)
-		if info, err := os.Lstat(log); err == nil {
-			if !info.Mode().IsRegular() {
-				return fmt.Errorf("unsafe review log %s. %s", log, hint)
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%w. %s", err, hint)
-		}
-	}
 	if err := execute(git("update-ref", "--no-deref", review, tip)); err != nil {
 		return err
 	}
@@ -592,15 +568,12 @@ fi
 			return err
 		}
 		if err := os.Rename(dir, into); err != nil {
+			if _, statErr := os.Lstat(into); statErr == nil {
+				return collectCollision(into, name)
+			}
 			return err
 		}
-	}
-	if marker != "" {
 		fmt.Fprintln(os.Stderr, "Saved review copy in", into)
-		fmt.Fprintln(os.Stderr, "hbox destroy keeps this review copy.")
-		fmt.Fprintln(os.Stderr, "Remove it manually only after saving the work you need elsewhere.")
-	}
-	if into != "" {
 		// The user's shell still exports the original repository overrides.
 		var prefix string
 		if len(overrides) != 0 {
