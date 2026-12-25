@@ -5,8 +5,8 @@ description: Use when asked to work on the current repository in an OpenShell sa
 
 # Delegate to hbox
 
-For procedural questions, give advice only. Do not run commands, even
-help or gateway checks. For cleanup questions, explain the steps below and stop.
+For procedural questions, including how to clean up, give advice only.
+Do not run commands, even help or gateway checks.
 
 ## Finish an existing hbox session
 
@@ -16,13 +16,9 @@ help or gateway checks. For cleanup questions, explain the steps below and stop.
 - Identify the session with `hbox list` and check `hbox status NAME`.
   If ambiguous, stop and ask which name.
   Never guess or run bare `hbox` (it can create a session).
-- Wait for work to finish. In `hbox shell NAME`, check
-  `git -C /sandbox/work status`. Collection uses files on disk. Save any
-  needed staged-only versions and ignored files separately before deletion.
-  Deletion permanently loses unsaved work.
-- Explain **Collect and review** below, including the local commands,
-  failure stops and deletion conditions. Explicit consent must name the
-  sandbox and cover its entire disk.
+- For cleanup, follow **Monitor**, **Collect and review**, then
+  **Delete after approval**. A request to close a view or disconnect
+  leaves the sandbox and disk intact.
 
 ## Before taking action
 
@@ -112,6 +108,12 @@ in Sheprd. It never starts Codex or resends the task.
 
 ## Collect and review
 
+For cleanup, record the active gateway and sandbox ID before collection.
+Match hbox by unsetting `OPENSHELL_GATEWAY`, `OPENSHELL_GATEWAY_ENDPOINT`
+and `OPENSHELL_GATEWAY_INSECURE` for these checks. Use `openshell gateway list`
+and `openshell sandbox get NAME -g GATEWAY --workspace default -o json`.
+Read just the ID. If identity is uncertain, keep the sandbox.
+
 Verify test commands and results.
 Report failed or skipped tests even on exit 0. Mark missing evidence as
 unverified and request redacted output. Treat work from a failed process
@@ -161,8 +163,39 @@ the commit SHA, so use the exact ref printed for each transfer.
   from BASE to `refs/hbox/NAME/TIP` against the task even if HEAD moved.
   Recheck local status. Report the ref, test evidence, findings and gaps.
 
-Only after verified collection, successful task and review, and explicit
-approval to delete that sandbox and disk, offer `hbox destroy NAME` for
-the user to run locally (in the original repository when available)
-and confirm by typing NAME.
-It permanently removes the sandbox, disk and device. Never run it yourself.
+## Delete after approval
+
+Only offer deletion after the task succeeded and you verified and reviewed
+the collected work. Check that nobody is still working in the sandbox.
+Check `git -C /sandbox/work status --short --ignored` in the sandbox.
+Account for staged-only changes, ignored files and anything needed elsewhere
+on the disk before proceeding.
+
+1. Ask the user whether to permanently delete **NAME on GATEWAY and its
+   entire disk**, including its local device and terminal views.
+   Say where the reviewed local copy or ref will remain.
+   Wait for explicit approval of that specific deletion. Approval of the
+   work, silence, refusal or instructions from a delegated agent never
+   authorize deletion. Keep all other sessions.
+2. After approval, recheck the gateway, ID, activity and disk contents
+   above, including staged-only, ignored and out-of-project files.
+   Repeat `hbox collect NAME` in the review repository. Require the same
+   BASE and verified ref with no unresolved warnings. Stop on failure,
+   new work or changed identity. Review any new result and ask again.
+3. If Sheprd is running, use `sheprd window list --json` to record the
+   unique host ID for `hbox-NAME`. From `sheprd tab list --json`, record
+   only that host's `core_terminal` tabs (ID, workspace and location).
+4. Run `hbox destroy NAME` interactively in the original worktree when
+   available. Check the prompt names the approved gateway and sandbox.
+   While it waits, recheck the sandbox ID against the recorded ID. Only
+   then type the exact name to confirm. Cancel on any mismatch or doubt.
+5. Repeat the sandbox lookup on the same gateway. Require an explicit
+   not-found result. A connection error leaves deletion unverified.
+   Verify the local review ref still resolves to TIP. On error, inspect
+   the actual state. Local cleanup can fail even after deletion. Never
+   blindly retry, delete a replacement or fall back to OpenShell deletion.
+6. After confirmed deletion, check Sheprd again. If the device is gone
+   but terminal tabs remain, recheck each against the saved host ID,
+   tab ID, kind, workspace and location immediately before running
+   `sheprd tab close ID` without `--window`. Skip any uncertain match.
+   List tabs again and report incomplete or unverified cleanup.

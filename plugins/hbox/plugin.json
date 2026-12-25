@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "hbox",
-  "version": "0.2.0",
-  "description": "Delegate a Codex task to hbox, follow it in Herdr and review the changes locally.",
+  "version": "0.3.0",
+  "description": "Delegate a Codex task, review the changes locally and remove the sandbox after your approval.",
   "extensions": {
     "com.openai": {
       "interface": {

@@ -39,7 +39,7 @@ the launch or resend the prompt.
 
 ## Delegate from local Codex
 
-The optional **hbox** plugin (0.2.0) adds one skill, `$hbox:delegate`. It needs a
+The optional **hbox** plugin (0.3.0) adds one skill, `$hbox:delegate`. It needs a
 local Codex CLI with `codex plugin add`, [hbox setup](#setup) and the
 hbox CLI with `[name [PROMPT]]` in `hbox spawn --help`. Install the plugin
 directly from [zewelor/hbox](https://github.com/zewelor/hbox).
@@ -69,8 +69,14 @@ $hbox:delegate Resume sandbox NAME from base SHA and review the result.
 
 The skill checks the existing task, reads [test output](#reconnect-and-check-progress)
 and uses `hbox collect NAME` to review the diff under `refs/hbox/NAME/`.
-Your branch, index and files stay in place. Keep the sandbox until you
-have verified the result. [Deletion](#try-a-round-trip) requires confirmation.
+Your branch, index and files stay in place. After successful review, the
+agent can ask to [delete the named sandbox and its entire disk](#try-a-round-trip).
+Approving the work alone keeps the sandbox. If you explicitly approve deletion,
+the agent rechecks the collected result and sandbox identity, confirms
+`hbox destroy NAME` and verifies cleanup. It also closes any remaining
+Sheprd terminal tabs it can match to the deleted device. Your local review
+ref remains.
+If the work changes or any check fails before confirmation, the agent stops.
 
 ## How it works
 
