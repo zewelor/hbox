@@ -516,6 +516,10 @@ func (gw gateway) collect(ctx context.Context, name string, box sandboxInfo, int
 	defer func() { reportCleanup(os.Remove(f.Name())) }()
 	cmd := gw.remote(ctx, name, "bash", "-ec", verifyCheckout+`
 set -o pipefail
+worktrees=$(git worktree list --porcelain)
+if [[ $worktrees == *$'\nworktree '* ]]; then
+    echo "Collect skips other worktrees. Run git worktree list in /sandbox/work and save required files before deletion." >&2
+fi
 sparse=$(git config --bool --default=false core.sparseCheckout)
 if [[ $sparse == true ]]; then
     echo "Cannot collect from a sparse checkout." >&2

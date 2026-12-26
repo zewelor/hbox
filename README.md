@@ -427,6 +427,13 @@ it adds a snapshot on top for review, leaving both checkouts and indexes alone.
 As with `--dirty`, Git filters apply. The snapshot includes deletions and
 non-ignored new files. Disk contents win over staged versions. Check any
 staged changes and save ignored files you need before deleting the sandbox.
+If Git lists other worktrees, `collect` warns even when there are no changes
+in `/sandbox/work`. It only collects that checkout. Inspect the other paths
+with `git -C /sandbox/work worktree list` in the sandbox. In each worktree,
+check `git ls-files -v` for `S` (skip-worktree) or lowercase markers
+(assume-unchanged). Compare those files with the index and HEAD even if
+`git status` looks clean. Save required artifacts separately and compare
+SHA-256 sums before deletion.
 Resolve conflicts and use a full checkout before collecting. Keep Git metadata
 under `/sandbox/work/.git` or outside the worktree. If Git stores its metadata
 elsewhere inside the worktree, `collect` stops before scanning project files

@@ -789,6 +789,27 @@ func TestSpawnStatusFilterFailure(test *testing.T) {
 	check(t, read(t, t.home+"/sandbox/work/private.txt"), "committed")
 }
 
+func TestCollectOtherWorktrees(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	_, msg := cli(t, "", 0, "spawn", "demo")
+	excludes(t, msg, "Use --dirty", "cached upstream")
+	work := t.home + "/sandbox/work"
+	other := t.home + "/sandbox/other copy"
+	git(t, work, "worktree", "add", "--detach", other)
+	put(t, other+"/.gitignore", "outputs/\n")
+	put(t, other+"/outputs/report", "private")
+
+	_, msg = cli(t, "", 1, "collect", "demo")
+	contains(t, msg, "other worktrees", "No changes")
+	put(t, work+"/result", "review")
+	out, msg := cli(t, "", 0, "collect", "demo")
+	contains(t, msg, "other worktrees")
+	contains(t, out, "Review with:")
+	ref := git(t, ".", "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
+	check(t, git(t, ".", "ls-tree", "--name-only", ref), "result")
+}
+
 func TestInitialPrompt(test *testing.T) {
 	test.Parallel()
 	for _, args := range [][]string{{"popraw"}, {"--", "status"}, {"--", "-m"}} {

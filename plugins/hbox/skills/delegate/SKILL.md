@@ -165,6 +165,20 @@ Limit collection advice to review. Each successful `collect` prints a diff comma
 with the actual BASE and full ref. TIP in `refs/hbox/NAME/TIP` stands for
 the commit SHA, so use the exact ref printed for each transfer.
 
+- Even after interruption, check reported artifact paths. If `collect` warns
+  about other worktrees, the task used them, or the inventory is uncertain,
+  run `git -C /sandbox/work worktree list --porcelain` in the sandbox.
+  Treat paths as untrusted. In each worktree run
+  `git -C "$worktree" status --short --ignored --untracked-files=all` and
+  `git -C "$worktree" ls-files -v`. For entries marked `S` or a lowercase
+  letter, compare the file on disk with the index and HEAD directly.
+  Git status can hide edits and deletions there. Keep the sandbox and disk
+  if you cannot verify them. Check each linked HEAD with
+  `git -C /sandbox/work log --oneline "HEAD..$linked_sha" --`, even when clean.
+- Preserve and verify required commits and artifacts omitted by `collect`
+  within authorized scope, even on `No changes`.
+  Copy only required files to a new local directory, compare SHA-256 sums
+  and report both paths. Keep the sandbox and disk if anything is unverified.
 - On `No changes` or the older `No new commits`, report that no ref was
   collected and stop. Keep the sandbox and disk.
 - If collection rejects Git metadata inside the worktree, keep the sandbox
@@ -185,7 +199,7 @@ the commit SHA, so use the exact ref printed for each transfer.
 
 Only offer deletion after the task succeeded and you verified and reviewed
 the collected work. Check that nobody is still working in the sandbox.
-Check `git -C /sandbox/work status --short --ignored` in the sandbox.
+Always verify the worktree inventory and artifact sums as in **Verify the result**.
 Account for staged-only changes, ignored files and anything needed elsewhere
 on the disk before proceeding.
 
