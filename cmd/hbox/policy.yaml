@@ -30,3 +30,33 @@ network_policies:
         protocol: rest
         access: read-only
         enforcement: enforce
+  npm:
+    binaries:
+      - path: /usr/local/bin/node
+    endpoints:
+      - host: registry.npmjs.org
+        port: 443
+        protocol: rest
+        access: read-only
+        enforcement: enforce
+        # Scoped package names use %2F in registry lookups.
+        allow_encoded_slash: true
+  pypi:
+    binaries:
+      - path: /usr/local/bin/uv
+      - path: /usr/local/bin/python3.15
+    endpoints:
+      - { host: pypi.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: files.pythonhosted.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+  rubygems:
+    binaries:
+      - path: /usr/local/bin/ruby
+    endpoints:
+      - { host: rubygems.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: index.rubygems.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+  go_modules:
+    binaries:
+      - path: /usr/local/go/bin/go
+    endpoints:
+      - { host: proxy.golang.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+      - { host: sum.golang.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }

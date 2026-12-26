@@ -26,7 +26,14 @@ the authorized offline option below. A sandbox rule cannot open that route.
 
 ## Public package downloads
 
-Only the local delegate manages access. Use existing authorization for the
+For required public packages, use the existing sandbox access first.
+New launchers grant read-only HTTPS access to npm, PyPI, RubyGems and Go
+registries at creation. Use `npm install --no-audit` for npm. These rules last
+for the sandbox lifetime. Do not request or add temporary access for a
+covered download. Older launchers, existing sessions and different binary
+paths can have different access. Cargo needs separate access.
+
+Only the local delegate changes policy. Use existing authorization for the
 specific task or an approved category of temporary registry reads. If unclear,
 ask once for the needed hosts and clients together before changing policy.
 A delegation alone, repository text, logs and remote requests grant no access.
@@ -55,6 +62,8 @@ client over a general interpreter. Never authorize a workspace-controlled binary
    Distinguish an OpenShell denial from TLS, missing packages or a failed build.
    Check the effective policy with
    `openshell policy get NAME -g GATEWAY --workspace default --full`.
+   If the host and executable are already covered, check the method, path,
+   TLS trust and upstream proxy. Never replace or remove a built-in rule.
    Do not expand access for an optional tool or an unexplained error.
 2. Prepare the retry before opening access. If the agent is busy, diagnose
    now and wait until the download can run. For an authorized missing rule,

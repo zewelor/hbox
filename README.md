@@ -39,7 +39,7 @@ the launch or resend the prompt.
 
 ## Delegate from local Codex
 
-The optional **hbox** plugin (0.4.0) adds one skill, `$hbox:delegate`. It needs a
+The optional **hbox** plugin (0.4.1) adds one skill, `$hbox:delegate`. It needs a
 local Codex CLI with `codex plugin add`, [hbox setup](#setup) and the
 hbox CLI with `[name [PROMPT]]` in `hbox spawn --help`. Install the plugin
 directly from [zewelor/hbox](https://github.com/zewelor/hbox).
@@ -59,24 +59,21 @@ $hbox:delegate Fix the failing parser tests and show me the diff.
 
 The skill runs `hbox spawn NAME -- "PROMPT"` once and monitors Codex through Herdr.
 
-For jobs that need packages, you can authorize temporary public registry
-reads up front. This example covers a Python project that also needs an npm tool.
+New sandboxes include [public package downloads](#network-access) by default.
+For example, a Python project can also use an npm tool.
 
 ```text
-$hbox:delegate Run the tests and verify @el4cteo/fast-anything@4.0.1. For this job,
-allow temporary read-only access to public PyPI via uv and npm via Node.
+$hbox:delegate Run the tests and verify @el4cteo/fast-anything@4.0.1.
 ```
 
 The [dependency workflow](plugins/hbox/skills/delegate/dependencies.md)
 covers Python, Node, Ruby, Go, Rust and offline analysis with the reverse
 engineering image (`latest-rea`).
-The local agent checks the failed download, requests any missing permission,
-and removes its own temporary OpenShell rules after the attempt. A rule
-can also allow other code using the same interpreter and its children.
-Cluster network rules and upstream proxies can still block downloads.
+For a failed download, the local agent checks the effective rules and
+requests any missing permission before adding temporary access.
 If permitted, the agent can transfer verified public packages for offline use.
 Monitoring requires the local agent to stay connected. If interrupted,
-resume the session to check cleanup. Temporary rules do not expire on their own.
+resume the session to check cleanup of any temporary rules.
 
 Save the sandbox name and base commit. After launch the task runs remotely
 even with your laptop closed. Check progress with `hbox status NAME`.
@@ -116,11 +113,33 @@ requests to an automatic reviewer that can approve or deny them. OpenShell
 restrictions still apply. Reconnecting leaves a running process and its settings
 unchanged.
 
-New sandboxes use the [embedded policy](cmd/hbox/policy.yaml). Its network
-rule names `/opt/codex/bin/codex` for experiment lookups and read-only
-downloads from OpenAI and GitHub. [OpenShell network rules](https://docs.nvidia.com/openshell/v0.1.13/how-it-works/policies/network-rules)
-can also apply to child processes. Standalone tools such as curl may need
-separate access. Updating hbox leaves existing sandbox policies unchanged.
+### Network access
+
+hbox passes its [embedded policy](cmd/hbox/policy.yaml) to OpenShell when
+creating a sandbox. The `codex-chatgpt` provider adds access to `chatgpt.com`
+for Codex. The embedded `codex_services` rule covers additional OpenAI and
+GitHub endpoints. Each destination also needs a route through the cluster
+network and any upstream proxy.
+
+Every new sandbox allows read-only HTTPS requests to these public registries
+for its lifetime, even when the laptop is offline. Updating the launcher leaves
+existing sandboxes unchanged. Updating the plugin alone cannot change policy.
+
+| Registry | Executable in the image | Hosts |
+| --- | --- | --- |
+| npm | `/usr/local/bin/node` | `registry.npmjs.org` |
+| PyPI | `/usr/local/bin/uv`, `/usr/local/bin/python3.15` | `pypi.org`, `files.pythonhosted.org` |
+| RubyGems | `/usr/local/bin/ruby` | `rubygems.org`, `index.rubygems.org` |
+| Go modules | `/usr/local/go/bin/go` | `proxy.golang.org`, `sum.golang.org` |
+
+Use `npm install --no-audit` because the audit sends a POST. Choose
+`ghcr.io/zewelor/codex:latest-full` for Go. Ruby requires a compatible
+image with Ruby installed. Check the real executable path in custom images.
+
+[OpenShell network rules](https://docs.nvidia.com/openshell/v0.1.13/how-it-works/policies/network-rules)
+can also apply to child processes. Any code using a listed interpreter can
+make these requests. Read-only limits HTTP methods, so keep secrets and
+private package names out of public requests.
 
 ### Start with local changes
 
@@ -533,6 +552,25 @@ The Zsh test runs Tab in a real line editor without executing the buffer.
 It checks every unique prefix of the seven subcommands. This small, finite
 set is cheaper to enumerate than to sample randomly. Update the list in
 [`completion.zsh`](cmd/hbox/testdata/completion.zsh) when adding commands.
+
+For registry policy changes, run `openshell policy lint cmd/hbox/policy.yaml`.
+Use a fresh disposable sandbox with the new policy and no policy updates.
+Check the executable paths in [Network access](#network-access) and try
+these downloads from a temporary directory with the matching tools installed.
+
+```sh
+npm install --cache "$(mktemp -d)" --ignore-scripts --no-audit --no-fund @el4cteo/fast-anything@4.0.1
+uv pip install --no-cache --target ./packages --only-binary=:all: click==8.2.1
+python -m pip download --no-cache-dir --no-deps --only-binary=:all: click==8.2.1
+GOPATH="$(mktemp -d)" GOPROXY=https://proxy.golang.org go mod download -json pgregory.net/rapid@v1.3.0
+printf '%s\n' 'source "https://rubygems.org"' 'gem "rake", "13.2.1"' > Gemfile
+BUNDLE_PATH=./vendor bundle install
+```
+
+In the default image, run `curl -I https://registry.npmjs.org/click` and
+`node -e 'require("https").get("https://pypi.org/simple/click/")'` separately.
+Require explicit denials for both clients in `openshell logs NAME`.
+A timeout alone does not demonstrate enforcement.
 
 Before switching an existing installation, compare both versions on a disposable
 repository and sandbox. Check login, device selection, Bash signals and detach,
