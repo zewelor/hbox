@@ -57,7 +57,15 @@ Commit required edits first or explicitly request [a local snapshot](#start-with
 $hbox:delegate Fix the failing parser tests and show me the diff.
 ```
 
+Before upload, the skill checks the requested revision and identifies required
+capabilities from the task and project files. If a known blocker prevents
+the work, it suggests a local alternative. The remote agent checks uncertain
+requirements in the sandbox before expensive work. For example, container
+tests may require a running rootless daemon with access to the checkout.
+
 The skill runs `hbox spawn NAME -- "PROMPT"` once and monitors Codex through Herdr.
+It reports blockers as it observes them or on resume, including skipped
+checks, useful workarounds and any outputs that need separate recovery.
 
 New sandboxes include [public package downloads](#network-access) by default.
 For example, a Python project can also use an npm tool.

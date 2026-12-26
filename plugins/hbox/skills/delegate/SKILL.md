@@ -43,18 +43,55 @@ For an existing session or uncertain delivery, go directly to **Monitor**.
 Never spawn again or resend the initial prompt. If the target is unclear,
 ask which listed sandbox to inspect.
 
-For a new task, check `command -v herdr-core` before upload. If missing,
-stop and point to setup. Record the worktree root and HEAD commit. Inspect
-`git --no-optional-locks status --short --branch --untracked-files=all`.
-Identify required tools and public dependencies from the task, manifests and
-lockfiles. For installs, native builds or reverse engineering, read
+For a new task, use only trusted projects. Git status can run configured
+clean filters. Check `command -v herdr-core` before upload. If missing,
+stop and point to setup.
+
+For all local Git checks and `hbox spawn`, set `GIT_NO_REPLACE_OBJECTS=1`
+so local replacements cannot change the history or files you inspect.
+Unless fetching is authorized, also set `GIT_NO_LAZY_FETCH=1` and check
+`git --no-lazy-fetch --version` before reading repository objects. If
+unsupported, proceed only if Git configuration rules out a partial clone
+(check `extensions.partialClone` and promisor remotes). Stop and report
+missing objects or uncertain support in a partial clone.
+
+Record the worktree root and HEAD commit. Inspect
+`git --no-optional-locks -c core.fsmonitor=false status --short --branch --untracked-files=all`.
+For an exact revision, require its full commit ID to match HEAD and omit
+`--dirty`. For a required ancestor, verify `git merge-base --is-ancestor "$sha" HEAD`.
+Stop on a missing revision, mismatch or conflicting snapshot request.
+Report the discrepancy. Cached upstream data may be stale.
+Never fetch, switch branches or substitute revisions without permission.
+
+Check required inputs and infer dependencies without running project code.
+Read project instructions, entry points, manifests and lockfiles from HEAD
+by default (`git show "HEAD:$file"` from the repository root). For an approved
+`--dirty` snapshot, use included files on disk, account for deletions and check
+required paths with `git check-attr filter -- "$file"` from the root. Git applies
+clean filters before packing. Verify that the sandbox can use the resulting
+content. Neither upload includes external Git LFS objects.
+If required data would be replaced by a pointer or you cannot verify a
+filtered input, stop before upload unless an authorized way to obtain the
+required data in the sandbox is confirmed.
+
+For installs, native builds or reverse engineering, read
 [Dependencies](dependencies.md) before choosing the image and planning access.
 Distinguish required tools from optional ones. Include explicitly requested
 tools unless the user makes them optional.
 
+Current hbox sandboxes have no Docker daemon, even with `latest-full`.
+Check `just` recipes and test scripts for indirect dependencies. Treat any
+required step that needs the daemon, such as `docker build` or
+`docker compose run`, as a blocker. Editing a Dockerfile or reviewing a
+Compose file alone is fine.
+
+If a known blocker prevents the task, stop before upload or `hbox spawn`.
+Explain the blocker and offer local execution or reduced scope.
+Get agreement before changing scope.
+
 Before launch, explain that all history reachable from HEAD goes to the
-gateway, including deleted files and previously committed secrets. Use only
-trusted projects. Explain that hbox marks only `/sandbox/work` as trusted
+gateway, including deleted files and previously committed secrets.
+Explain that hbox marks only `/sandbox/work` as trusted
 in the new sandbox so Codex can load project configuration and run hooks.
 Laptop trust settings stay unchanged. Confirm permission to share the
 history if unclear.
@@ -67,14 +104,22 @@ For that option, explain that the entire worktree is included
 staged ones). Check for secrets and get explicit permission for that upload
 before adding `--dirty` to the command below.
 
-Prepare one secret-free prompt with the scope, constraints and expected tests.
-Ask Codex to report required download failures immediately, including the
-package, version, client executable, hostname, redacted error and blocked
-check. Never include tokens or signed URLs. Continue independent work and
-finish the turn when help is needed. Skip unavailable optional tools.
+Prepare one secret-free prompt with scope, constraints, requirements and
+expected tests. Give Codex these instructions.
 
-Ask Codex to report test commands and results and leave intended changes
-on disk without pushing. If `hbox collect --help` lacks “uncommitted work”,
+- Verify uncertain requirements through the authorized workflow before
+  expensive work, including required services, runtime mode and checkout access.
+  Respect isolation and network policy. Never request host sockets or privileged mode.
+- Promptly report failed or unverified requirements and affected work.
+  Skip dependent steps and unavailable optional tools. Continue independent work.
+- For a required download failure, immediately report the package and version,
+  client executable, hostname, redacted error and blocked check. Never include
+  tokens or signed URLs. Finish the turn when you need help to continue.
+- In the final reply, report test commands and results, skipped checks, missing tools,
+  access failures, workarounds and artifact paths (including ignored files
+  and other worktrees). Redact secrets. Leave changes on disk without pushing.
+
+If `hbox collect --help` lacks “uncommitted work”,
 ask Codex to commit the changes and leave a clean tree for that older CLI.
 Include the following instruction in the prompt.
 
@@ -132,10 +177,11 @@ in Sheprd. It never starts Codex or resends the task.
 
 ## Collect and review
 
-Verify test commands and results.
-Report failed or skipped tests even on exit 0. Mark missing evidence as
-unverified and request redacted output. Treat work from a failed process
-as partial. On any failure, keep the sandbox and disk and report the name,
+Verify deliverables, test commands and results on return or resume. Report complete,
+partial, blocked or unverified work. Include failed or skipped checks even
+on exit 0. Report optional gaps and successful workarounds separately from blockers.
+Request redacted evidence for unverified results. Treat failed processes
+as partial. On failure keep the sandbox and disk and report the name,
 blocker, test status and recovery steps.
 
 - A session started with `--empty` has no base. Stop and keep the sandbox
