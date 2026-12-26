@@ -30,6 +30,13 @@ for `[name [PROMPT]]`. Check gateway access with `hbox list --names`.
 On failure or missing features, stop and point to
 [hbox setup](https://github.com/zewelor/hbox#setup).
 
+Before any direct OpenShell operation, match hbox by unsetting
+`OPENSHELL_GATEWAY`, `OPENSHELL_GATEWAY_ENDPOINT` and
+`OPENSHELL_GATEWAY_INSECURE` for all such commands. Record the active gateway
+and sandbox ID before collection or policy changes. Use `openshell gateway list`
+and `openshell sandbox get NAME -g GATEWAY --workspace default -o json`.
+Read just the ID. On uncertain identity, leave the sandbox unchanged.
+
 ## Start once
 
 For an existing session or uncertain delivery, go directly to **Monitor**.
@@ -39,6 +46,12 @@ ask which listed sandbox to inspect.
 For a new task, check `command -v herdr-core` before upload. If missing,
 stop and point to setup. Record the worktree root and HEAD commit. Inspect
 `git --no-optional-locks status --short --branch --untracked-files=all`.
+Identify required tools and public dependencies from the task, manifests and
+lockfiles. For installs, native builds or reverse engineering, read
+[Dependencies](dependencies.md) before choosing the image and planning access.
+Distinguish required tools from optional ones. Include explicitly requested
+tools unless the user makes them optional.
+
 Before launch, explain that all history reachable from HEAD goes to the
 gateway, including deleted files and previously committed secrets. Use only
 trusted projects. Explain that hbox marks only `/sandbox/work` as trusted
@@ -55,6 +68,11 @@ staged ones). Check for secrets and get explicit permission for that upload
 before adding `--dirty` to the command below.
 
 Prepare one secret-free prompt with the scope, constraints and expected tests.
+Ask Codex to report required download failures immediately, including the
+package, version, client executable, hostname, redacted error and blocked
+check. Never include tokens or signed URLs. Continue independent work and
+finish the turn when help is needed. Skip unavailable optional tools.
+
 Ask Codex to report test commands and results and leave intended changes
 on disk without pushing. If `hbox collect --help` lacks “uncommitted work”,
 ask Codex to commit the changes and leave a clean tree for that older CLI.
@@ -67,8 +85,9 @@ Give the user the launch HEAD, an unused name and `hbox status NAME`.
 Use up to 19 lowercase letters, digits and internal hyphens, starting with
 a letter. Recheck HEAD immediately before launch. Stop if it changed.
 Run `hbox spawn NAME -- "PROMPT"` once, passing the prompt as one safely
-quoted argument. Put any approved `--dirty` before NAME. Launch named sessions
-sequentially because hbox locks local updates. Remote tasks can run in parallel.
+quoted argument. Put any approved `--dirty` or selected `--image REF` before NAME.
+Launch named sessions sequentially because hbox locks local updates.
+Remote tasks can run in parallel.
 
 Record and share the uploaded base SHA (printed snapshot if created,
 otherwise launch HEAD). Every start tries to open Herdr in Sheprd. If the
@@ -78,19 +97,24 @@ session. Never relaunch because the window failed to open.
 
 ## Monitor
 
-Check `hbox status NAME` first. Interactive Codex stays open between turns.
+Check `hbox status NAME` first. On resume, check the handoff for outstanding
+rules and follow [Dependencies](dependencies.md) to verify cleanup before
+continuing. Interactive Codex stays open between turns.
 On `codex missing`, report that launch is unconfirmed and stop.
 On `codex ambiguous`, inspect `hc ls --all` in `hbox shell NAME`. Ask the
 user to identify the task before reading output by address or collecting.
 
 Use the local Herdr commands below with the saved sandbox name.
 
-- Check `herdr-core get hbox-NAME/codex`. While Codex reports `working`, use
-  `herdr-core wait hbox-NAME/codex`. A timeout or message can interrupt the
-  wait. Check the state again before continuing.
+- Check `herdr-core get hbox-NAME/codex`. While Codex reports `working`,
+  use `herdr-core wait hbox-NAME/codex --timeout 60`. On each return,
+  including timeouts and messages, check state and read new output.
+  Keep monitoring until the turn ends or the user requests a handoff.
 - Read `herdr-core read hbox-NAME/codex --lines 200` for the actual reply
-  and test results. On `blocked`, ask the user for the required decision.
-  Never force input. On `error`, report the cause.
+  and test results. Relay blockers when observed, including what can still
+  proceed. On a required download failure, follow [Dependencies](dependencies.md)
+  promptly, even if other work continues. On `blocked`, ask the user for
+  the required decision. Never force input. On `error`, report the cause.
 - If Herdr reports only `live`, `wait` may wait for process exit. Check the
   reply directly. Startup idle, a returned wait and exit 0 alone cannot prove
   the task finished. Verify the reply belongs to this task and edits have
@@ -107,12 +131,6 @@ If the local connection is unavailable, open `hbox shell NAME` and run
 in Sheprd. It never starts Codex or resends the task.
 
 ## Collect and review
-
-For cleanup, record the active gateway and sandbox ID before collection.
-Match hbox by unsetting `OPENSHELL_GATEWAY`, `OPENSHELL_GATEWAY_ENDPOINT`
-and `OPENSHELL_GATEWAY_INSECURE` for these checks. Use `openshell gateway list`
-and `openshell sandbox get NAME -g GATEWAY --workspace default -o json`.
-Read just the ID. If identity is uncertain, keep the sandbox.
 
 Verify test commands and results.
 Report failed or skipped tests even on exit 0. Mark missing evidence as

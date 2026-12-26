@@ -39,7 +39,7 @@ the launch or resend the prompt.
 
 ## Delegate from local Codex
 
-The optional **hbox** plugin (0.3.0) adds one skill, `$hbox:delegate`. It needs a
+The optional **hbox** plugin (0.4.0) adds one skill, `$hbox:delegate`. It needs a
 local Codex CLI with `codex plugin add`, [hbox setup](#setup) and the
 hbox CLI with `[name [PROMPT]]` in `hbox spawn --help`. Install the plugin
 directly from [zewelor/hbox](https://github.com/zewelor/hbox).
@@ -58,6 +58,26 @@ $hbox:delegate Fix the failing parser tests and show me the diff.
 ```
 
 The skill runs `hbox spawn NAME -- "PROMPT"` once and monitors Codex through Herdr.
+
+For jobs that need packages, you can authorize temporary public registry
+reads up front. This example covers a Python project that also needs an npm tool.
+
+```text
+$hbox:delegate Run the tests and verify @el4cteo/fast-anything@4.0.1. For this job,
+allow temporary read-only access to public PyPI via uv and npm via Node.
+```
+
+The [dependency workflow](plugins/hbox/skills/delegate/dependencies.md)
+covers Python, Node, Ruby, Go, Rust and offline analysis with the reverse
+engineering image (`latest-rea`).
+The local agent checks the failed download, requests any missing permission,
+and removes its own temporary OpenShell rules after the attempt. A rule
+can also allow other code using the same interpreter and its children.
+Cluster network rules and upstream proxies can still block downloads.
+If permitted, the agent can transfer verified public packages for offline use.
+Monitoring requires the local agent to stay connected. If interrupted,
+resume the session to check cleanup. Temporary rules do not expire on their own.
+
 Save the sandbox name and base commit. After launch the task runs remotely
 even with your laptop closed. Check progress with `hbox status NAME`.
 To return, open Codex in the original worktree and substitute the saved
@@ -96,10 +116,11 @@ requests to an automatic reviewer that can approve or deny them. OpenShell
 restrictions still apply. Reconnecting leaves a running process and its settings
 unchanged.
 
-New sandboxes use the [embedded policy](cmd/hbox/policy.yaml). Only the executable at
-`/opt/codex/bin/codex` in the selected image gets access for experiment lookups
-and read-only downloads from OpenAI and GitHub. Commands such as curl still
-need separate approval. Updating hbox leaves existing sandbox policies unchanged.
+New sandboxes use the [embedded policy](cmd/hbox/policy.yaml). Its network
+rule names `/opt/codex/bin/codex` for experiment lookups and read-only
+downloads from OpenAI and GitHub. [OpenShell network rules](https://docs.nvidia.com/openshell/v0.1.13/how-it-works/policies/network-rules)
+can also apply to child processes. Standalone tools such as curl may need
+separate access. Updating hbox leaves existing sandbox policies unchanged.
 
 ### Start with local changes
 
