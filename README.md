@@ -107,6 +107,18 @@ Your local branch, index, and working files stay in place. Local remotes,
 submodule repositories, and external Git LFS
 objects stay behind.
 
+Before creating a sandbox, hbox prints the requested CPU and memory,
+resolved image digest and Git bundle size when sending a project.
+For local projects it warns when Git reports changes excluded from a
+HEAD upload or commits missing from HEAD relative to the locally cached
+upstream. The comparison uses local Git data and can be stale. Git status
+can run configured clean filters. hbox leaves your branch unchanged and
+continues without waiting for confirmation.
+
+In a partial clone, creating the bundle can fetch missing objects from
+the remote. Use `GIT_NO_LAZY_FETCH=1 hbox spawn NAME` to stop the upload
+if Git needs those objects.
+
 hbox starts interactive sessions with `codex --no-daemon --approve-for-me`.
 **Approve for me** uses `workspace-write` and sends approval
 requests to an automatic reviewer that can approve or deny them. OpenShell
@@ -159,7 +171,9 @@ that Git still tracks does not exclude it. Avoid editing during transfer.
 
 If the resulting tree differs from `HEAD`, the bundle starts the clean
 `work` branch at one snapshot commit whose parent is your original `HEAD`.
-Otherwise the base stays at `HEAD`.
+Otherwise the base stays at `HEAD`. If Git reports local changes, hbox
+warns that the upload excludes them. This can happen when a staged edit
+was reverted on disk.
 The printed diff starts at the uploaded base, so it shows only agent changes.
 A normal merge can bring the snapshot into your history. Cherry-pick only
 commits after the base or apply a patch from `git diff --binary BASE TIP`,

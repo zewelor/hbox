@@ -244,8 +244,47 @@ func deleteSnapshot(ref, base string) error {
 	return execute(command("git", "update-ref", "--no-deref", "-d", ref, base))
 }
 
+// Report upstream warnings and remember changes until the upload base is known.
+func checkLocalStatus(ctx context.Context) bool {
+	cmd := commandContext(ctx, "git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+		"status", "--porcelain=v2", "--branch", "--ahead-behind", "--untracked-files=normal")
+	cmd.Env = append(cmd.Environ(), "GIT_NO_LAZY_FETCH=1")
+	cmd.Stderr = nil // Git and clean filters can print excluded filenames.
+	status, err := output(cmd)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Warning: local changes and upstream status unknown. Check git status locally.")
+		return false
+	}
+	var upstream, counts string
+	changed := false
+	for line := range strings.SplitSeq(status, "\n") {
+		if !strings.HasPrefix(line, "# ") {
+			changed = true
+			break
+		}
+		if value, ok := strings.CutPrefix(line, "# branch.upstream "); ok {
+			upstream = value
+		}
+		if value, ok := strings.CutPrefix(line, "# branch.ab "); ok {
+			counts = value
+		}
+	}
+	if upstream == "" {
+		return changed
+	}
+	ahead, behind, ok := strings.Cut(counts, " -")
+	if !ok {
+		fmt.Fprintf(os.Stderr, "Cannot compare HEAD with cached upstream %q.\n", upstream)
+	} else if behind != "0" {
+		fmt.Fprintf(os.Stderr, "Warning: HEAD vs cached upstream %q: ahead %s, behind %s. No fetch performed.\n",
+			upstream, strings.TrimPrefix(ahead, "+"), behind)
+	}
+	return changed
+}
+
 func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sandboxInfo, error) {
 	var box sandboxInfo
+	changed := !opts.empty && opts.repo == "" && checkLocalStatus(ctx)
 	tmp, err := os.MkdirTemp(opts.gitDir, "hbox-*")
 	if err != nil {
 		return box, err
@@ -317,12 +356,17 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 				return box, err
 			}
 			fmt.Fprintln(os.Stderr, "Local changes include non-ignored new files. Files and history may contain secrets.")
+		} else if changed {
+			fmt.Fprintln(os.Stderr, "Sending HEAD without local changes (staged, unstaged and untracked).")
+			if !opts.dirty {
+				fmt.Fprintln(os.Stderr, "Use --dirty to send files as they are on disk.")
+				fmt.Fprintln(os.Stderr, "Staged versions may differ.")
+			}
 		}
 		if opts.repo == "" {
 			if snapshot == "" {
 				fmt.Printf("Sending %q HEAD %s and all reachable history (including deleted files) to %s on %s.\n",
 					opts.root, base, name, gw)
-				fmt.Fprintln(os.Stderr, "Upload excludes local changes (staged, unstaged and untracked).")
 			}
 			if opts.key != "" {
 				args = append(args, "--label", "hbox-project="+opts.key)
@@ -332,6 +376,11 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 		} else {
 			fmt.Printf("Sending committed history through %s to %s on %s\n", base, name, gw)
 		}
+		bundleInfo, err := os.Stat(bundle)
+		if err != nil {
+			return box, err
+		}
+		fmt.Printf("Git bundle: %d bytes.\n", bundleInfo.Size())
 		args = append(args, "--label", "hbox-base="+base)
 	}
 	id, err := accountID()
@@ -348,7 +397,9 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 	if err := os.WriteFile(path, policy, 0600); err != nil {
 		return box, err
 	}
-	size := sizes[cmp.Or(opts.size, "M")]
+	sizeName := cmp.Or(opts.size, "M")
+	size := sizes[sizeName]
+	fmt.Printf("Requesting %s (CPU %s, memory %s) with image %s.\n", sizeName, size.cpu, size.memory, image)
 	args = append(args, "--from", image, "--cpu", size.cpu, "--memory", size.memory, "--detach",
 		"--no-auto-providers", "--provider", "codex-chatgpt", "--env", "CODEX_HOME=/sandbox/.codex",
 		"--env", "SQLITE_TMPDIR=/tmp", "--env-from", "CODEX_ACCOUNT_ID", "--policy", path, "--", "/usr/bin/sleep", "infinity")

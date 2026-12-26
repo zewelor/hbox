@@ -751,6 +751,44 @@ func localSession(test *testing.T) *fixture {
 	return t
 }
 
+func TestSpawnUpstream(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	git(t, ".", "remote", "add", "origin", "https://example.invalid/private")
+	git(t, ".", "commit", "-qm", "upstream only", "--allow-empty")
+	git(t, ".", "update-ref", "refs/remotes/origin/main", "HEAD")
+	git(t, ".", "branch", "--set-upstream-to=origin/main")
+	git(t, ".", "switch", "-C", "main", "HEAD^")
+	git(t, ".", "config", "core.fsmonitor", "touch monitor-ran #")
+	put(t, ".private", "excluded")
+	base := git(t, ".", "rev-parse", "HEAD")
+
+	out, msg := cli(t, "", 0, "spawn", "demo")
+	contains(t, msg, "cached upstream", "origin/main", "behind 1", "Use --dirty")
+	absent(t, "monitor-ran")
+	excludes(t, msg+out, ".private")
+	contains(t, out, "bundle", "bytes", "codex@sha256:", "CPU 1", "memory 2Gi")
+	check(t, git(t, t.home+"/sandbox/work", "rev-parse", "HEAD"), base)
+}
+
+func TestSpawnStatusFilterFailure(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	put(t, "private.txt", "committed")
+	git(t, ".", "add", "private.txt")
+	git(t, ".", "commit", "-qm", "base")
+	put(t, ".git/info/attributes", "private.txt filter=test\n")
+	git(t, ".", "config", "filter.test.required", "true")
+	git(t, ".", "config", "filter.test.clean", "false")
+	// Keep the size unchanged so Git needs the clean filter to compare content.
+	put(t, "private.txt", "different")
+
+	out, msg := cli(t, "", 0, "spawn", "demo")
+	contains(t, msg, "local changes and upstream status unknown")
+	excludes(t, out+msg, "private.txt", "clean filter", "Use --dirty")
+	check(t, read(t, t.home+"/sandbox/work/private.txt"), "committed")
+}
+
 func TestInitialPrompt(test *testing.T) {
 	test.Parallel()
 	for _, args := range [][]string{{"popraw"}, {"--", "status"}, {"--", "-m"}} {
@@ -768,7 +806,9 @@ func TestLocalSession(test *testing.T) {
 	put(t, "local", "private")
 	const task = "--help 'review'\n$(touch injected)  "
 	out, stderr := cli(t, "", 0, "--", task)
-	contains(t, out+stderr, home+"/Demo", "history", "untracked", "local changes")
+	contains(t, out, home+"/Demo", "history")
+	contains(t, stderr, "Sending HEAD", "untracked",
+		"Use --dirty to send files as they are on disk.", "Staged versions may differ.")
 	checkMessage(t, task)
 	absent(t, "injected")
 	absent(t, work+"/local")
@@ -927,7 +967,8 @@ func TestLocalPromptOptions(test *testing.T) {
 	tool(t, "skopeo", `[[ "${!#}" == "docker://`+image+`:dev" ]]; echo `+pinned)
 	out, stderr := cli(t, "", 0, "--size=l", "--image", image+":dev", task)
 	contains(t, out, "reachable history", "hbox status demo")
-	contains(t, stderr, "staged, unstaged and untracked")
+	excludes(t, stderr, "Use --dirty")
+	contains(t, out, pinned, "CPU 2", "memory 8Gi")
 	checkMessage(t, task)
 	calls := read(t, home+"/calls")
 	contains(t, calls, "--from "+pinned+" --cpu 2 --memory 8Gi")
@@ -1010,6 +1051,7 @@ func TestDirtyProject(test *testing.T) {
 	t.dir = t.path("sub")
 	out, stderr := cli(t, "", 0, "--dirty", "inspect")
 	contains(t, stderr, "secrets")
+	excludes(t, stderr, "Sending HEAD without local changes", "Use --dirty")
 	contains(t, out, "snapshot", home+"/Demo", "sub/new", "removed")
 	base := git(t, ".", "rev-parse", "refs/hbox-base/demo")
 	check(t, git(t, work, "rev-parse", "work"), base)
@@ -1054,13 +1096,31 @@ func TestDirtyProject(test *testing.T) {
 	absent(t, "../result")
 }
 
+func TestDirtyStagedOnlyVersion(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	put(t, "tracked", "base")
+	git(t, ".", "add", "tracked")
+	git(t, ".", "commit", "-qm", "base")
+	put(t, "tracked", "staged edit")
+	git(t, ".", "add", "tracked")
+	git(t, ".", "restore", "--source=HEAD", "--worktree", "tracked")
+
+	_, msg := cli(t, "", 0, "spawn", "--dirty", "demo")
+	contains(t, msg, "Sending HEAD without local changes", "staged")
+	excludes(t, msg, "Use --dirty")
+	check(t, git(t, t.home+"/sandbox/work", "rev-parse", "HEAD"), git(t, ".", "rev-parse", "HEAD"))
+	check(t, git(t, ".", "show", ":tracked"), "staged edit")
+}
+
 func TestDirtyCleanAndCollision(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
 	home := t.home
 	cli(t, "", 2, "spawn", "--dirty", "--empty")
 	cli(t, "", 2, "spawn", "--dirty", "owner/repo")
-	cli(t, "", 0, "spawn", "--dirty", "demo", "inspect")
+	_, clean := cli(t, "", 0, "spawn", "--dirty", "demo", "inspect")
+	excludes(t, clean, "Sending HEAD without local changes", "Use --dirty")
 	check(t, git(t, home+"/sandbox/work", "rev-parse", "HEAD"), git(t, ".", "rev-parse", "HEAD"))
 	check(t, git(t, ".", "for-each-ref", "refs/hbox-base"), "")
 	put(t, "change", "new")
