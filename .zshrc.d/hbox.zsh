@@ -3,6 +3,7 @@ _hbox() {
   local -a subcommands names start_opts
   local result
   start_opts=(
+    '--help[Show usage]'
     '(--empty)--dirty[Include changes and non-ignored new files from the entire Git worktree]'
     '--size=[Select CPU and RAM limits]:size:(S M L)'
     '--image=[Use a compatible sandbox image]:registry image'
@@ -22,14 +23,14 @@ _hbox() {
       _describe 'hbox starts or returns to this worktree in Sheprd' subcommands &&
         [[ -n $PREFIX ]] && return 0
     fi
-    _arguments "${start_opts[@]}"
+    _arguments -S "${start_opts[@]}"
   elif [[ $words[2] == spawn ]]; then
     shift words
     (( CURRENT-- ))
     # A positional message suppresses insertion of a matching option in Zsh.
     local positional=''
     [[ $PREFIX == -* ]] && positional='()'
-    _arguments "${start_opts[@]}" \
+    _arguments -S "${start_opts[@]}" \
       '(--dirty)--empty[Skip the project upload]' \
       "1:owner/repo, Git URL or sandbox name:$positional" \
       "2:sandbox name or initial message:$positional" \
@@ -38,19 +39,24 @@ _hbox() {
     _directories
   elif (( CURRENT == 3 )); then
     case $words[2] in
-      list) _values 'option' --names ;;
+      list) _values 'option' --names --help ;;
       attach|shell|status|collect|destroy)
-        if [[ $words[2] == collect ]]; then
-          _values 'destination' --into
-          [[ $PREFIX == -* ]] && return
+        if [[ $PREFIX == -* ]]; then
+          local -a flags=(--help)
+          [[ $words[2] == collect ]] && flags+=(--into)
+          _values 'option' "${flags[@]}"
+          return
         fi
+        [[ $words[2] == collect ]] && _values 'destination' --into
         result=$(timeout 3s hbox list --names) || { _message 'OpenShell unavailable'; return 1; }
         names=(${(f)result})
         _describe 'sandbox' names
         ;;
     esac
-  elif [[ $words[2] == collect && $words[3] != --into && CURRENT -eq 4 ]]; then
-    _values 'destination' --into
+  elif [[ $words[2] == collect && $words[3] != -* && CURRENT -eq 4 ]]; then
+    _values 'option' --into --help
+  elif [[ $words[2] == list && $words[3] == --names && CURRENT -eq 4 ]]; then
+    _values 'option' --help
   fi
 }
 if (( $+functions[zpcompdef] )); then

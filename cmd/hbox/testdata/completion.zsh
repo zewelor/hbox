@@ -30,24 +30,33 @@ check() {
   fi
 }
 
-commands_to_test=(spawn collect list attach shell status destroy)
-for cmd in $commands_to_test; do
-  for (( i=1; i<=${#cmd}; i++ )); do
-    prefix=$cmd[1,i]
-    matches=(${(M)commands_to_test:#${prefix}*})
-    if (( $#matches == 1 )); then
-      check "$prefix" "$cmd"
-    fi
+check_prefixes() {
+  local before=$1 word prefix i
+  local -a candidates=("${@:2}") matches
+  for word in $candidates; do
+    for (( i=1; i<=${#word}; i++ )); do
+      prefix=$word[1,i]
+      matches=(${(M)candidates:#${prefix}*})
+      if (( $#matches == 1 )); then
+        check "$before$prefix" "$before$word"
+      fi
+    done
   done
-done
+}
+
+check_prefixes '' spawn collect list attach shell status destroy
 check s s
-check --d --dirty
-check --di --dirty
-check --im --image
-check --si --size
-check 'spawn --em' 'spawn --empty'
-check 'spawn --di' 'spawn --dirty'
-check 'spawn --si' 'spawn --size'
-check 'list --n' 'list --names'
-check 'collect --i' 'collect --into'
+start_flags=(dirty size image help)
+check_prefixes '--' $start_flags
+check_prefixes 'spawn --' $start_flags empty
+check_prefixes 'list --' names help
+check_prefixes 'list --names --' help
+check_prefixes 'collect --' into help
+check_prefixes 'collect demo --' into help
+for cmd in attach shell status destroy; do
+  check_prefixes "$cmd --" help
+done
+for before in '' 'spawn ' 'collect ' 'list '; do
+  check "${before}-- --he" "${before}-- --he"
+done
 (( failures == 0 ))
