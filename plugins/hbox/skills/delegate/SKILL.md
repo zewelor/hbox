@@ -49,6 +49,7 @@ stop and point to setup.
 
 For all local Git checks and `hbox spawn`, set `GIT_NO_REPLACE_OBJECTS=1`
 so local replacements cannot change the history or files you inspect.
+The upload includes original history even when `git replace` hides it locally.
 Unless fetching is authorized, also set `GIT_NO_LAZY_FETCH=1` and check
 `git --no-lazy-fetch --version` before reading repository objects. If
 unsupported, proceed only if Git configuration rules out a partial clone
@@ -232,9 +233,10 @@ the commit SHA, so use the exact ref printed for each transfer.
 - If an older CLI requires a clean sandbox, inspect `git -C /sandbox/work status`
   via `hbox shell NAME`. Have pending work committed there before retrying.
 - On success, compare BASE with the launch commit when known
-  (snapshot if created, otherwise launch HEAD). Use the
-  printed Git prefix (including `-C` and its path when present) for all checks
-  from the directory where you ran `collect`. Verify
+  (snapshot if created, otherwise launch HEAD). For all checks, run Git from
+  the directory where you ran `collect` and keep the full prefix printed before
+  `diff`, including any `env -u` options, `-C` path and `--no-replace-objects`.
+  If an older CLI omits the last flag, add it before the Git subcommand. Verify
   `git rev-parse refs/hbox/NAME/TIP` equals the reported TIP. On mismatch, report
   the discrepancy and the imported ref, then stop before reviewing.
   Otherwise run the diff command printed by `collect`. Review the changes

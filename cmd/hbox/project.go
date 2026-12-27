@@ -141,7 +141,7 @@ if [[ -e /sandbox/project.bundle ]]; then
     exit 1
 fi
 cd -P /sandbox/work
-export GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD"
+export GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD" GIT_NO_REPLACE_OBJECTS=1
 if ! head=$(git rev-parse --verify 'HEAD^{commit}') || ! git cat-file -e "$1^{commit}"; then
     echo "Cannot verify sandbox checkout. Check HEAD and the uploaded base." >&2
     exit 1
@@ -169,7 +169,7 @@ func (gw gateway) verifyProject(action, name string, box sandboxInfo, key string
 
 // Seed from the live index so add -A respects ignored files removed with
 // git rm --cached. Git scans the whole worktree even from a subdirectory.
-func prepareSnapshot(ctx context.Context, opts spawnOptions, tmp string, bundle *exec.Cmd) (string, error) {
+func prepareSnapshot(ctx context.Context, opts spawnOptions, tmp string) (string, error) {
 	git := func(args ...string) *exec.Cmd { return commandContext(ctx, "git", args...) }
 	// Outside the sparse selection add -A can retain staged data even
 	// when the file has since been replaced on disk.
@@ -207,7 +207,7 @@ func prepareSnapshot(ctx context.Context, opts spawnOptions, tmp string, bundle 
 	}
 	indexed := func(args ...string) *exec.Cmd {
 		cmd := git(args...)
-		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"))
+		cmd.Env = append(cmd.Environ(), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"))
 		return cmd
 	}
 	seed := indexed("-c", "core.ignoreStat=false", "update-index", "-z", "--index-info")
@@ -227,17 +227,11 @@ func prepareSnapshot(ctx context.Context, opts spawnOptions, tmp string, bundle 
 		return "", err
 	}
 	commit := git("commit-tree", tree, "-p", head, "-m", "hbox worktree snapshot")
-	commit.Env = append(os.Environ(), "GIT_AUTHOR_NAME=hbox", "GIT_AUTHOR_EMAIL=hbox@hbox.invalid", "GIT_COMMITTER_NAME=hbox", "GIT_COMMITTER_EMAIL=hbox@hbox.invalid")
-	base, err := output(commit)
-	if err != nil {
-		return "", err
-	}
-	// Give bundle create a private detached HEAD sharing the source objects.
-	if err := os.WriteFile(filepath.Join(tmp, "HEAD"), []byte(base+"\n"), 0600); err != nil {
-		return "", err
-	}
-	bundle.Env = append(os.Environ(), "GIT_DIR="+tmp, "GIT_COMMON_DIR="+common)
-	return base, nil
+	commit.Env = append(commit.Environ(),
+		"GIT_AUTHOR_NAME=hbox", "GIT_AUTHOR_EMAIL=hbox@hbox.invalid",
+		"GIT_COMMITTER_NAME=hbox", "GIT_COMMITTER_EMAIL=hbox@hbox.invalid",
+	)
+	return output(commit)
 }
 
 func deleteSnapshot(ref, base string) error {
@@ -292,7 +286,8 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 	defer func() { reportCleanup(os.RemoveAll(tmp)) }()
 	bundle := filepath.Join(tmp, "project.bundle")
 	args := []string{"--name", name, "--label", label}
-	var base, snapshot, pin string
+	source := "HEAD"
+	var base, snapshot string
 	if !opts.empty {
 		var bare string
 		if opts.repo != "" {
@@ -320,35 +315,37 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 		if shallow != "false" {
 			return box, errors.New("shallow clones are unsupported. Project transfer requires a full SHA-1 repository")
 		}
-		create := git("bundle", "create", bundle, "HEAD")
+
 		if opts.dirty {
-			snapshot, err = prepareSnapshot(ctx, opts, tmp, create)
+			snapshot, err = prepareSnapshot(ctx, opts, tmp)
 			if err != nil {
 				return box, err
 			}
 		}
-		// Pin before packing. Only roll back while creation is certainly local.
+		// Use the pinned ref as the bundle source. A raw commit ID cannot
+		// advertise a ref, and a hand-written HEAD fails with reftable.
 		if snapshot != "" {
-			pin = "refs/hbox-base/" + name
-			if err := execute(command("git", "update-ref", "--no-deref", pin, snapshot, "")); err != nil {
-				return box, fmt.Errorf("cannot reserve %s. Check hbox status %s before retrying or choose another name: %w", pin, name, err)
+			source = "refs/hbox-base/" + name
+			if err := execute(command("git", "update-ref", "--no-deref", source, snapshot, "")); err != nil {
+				return box, fmt.Errorf("cannot reserve %s. Check hbox status %s before retrying or choose another name: %w",
+					source, name, err)
 			}
 			defer func() {
-				if pin != "" {
-					reportCleanup(deleteSnapshot(pin, snapshot))
+				if snapshot != "" {
+					reportCleanup(deleteSnapshot(source, snapshot))
 				}
 			}()
 		}
-		if err := execute(create); err != nil {
+		if err := execute(git("bundle", "create", bundle, source, "--")); err != nil {
 			return box, err
 		}
-		base, err = bundleHead(git("bundle", "list-heads", bundle, "HEAD"))
+		base, err = bundleRef(git("bundle", "list-heads", bundle), source)
 		if err != nil {
 			return box, err
 		}
 		if snapshot != "" {
 			if base != snapshot {
-				return box, errors.New("bundle HEAD does not match snapshot")
+				return box, errors.New("bundle tip does not match snapshot")
 			}
 			args = append(args, "--label", "hbox-dirty=true")
 			fmt.Printf("Sending snapshot %s of the entire worktree %q and its reachable history to %s on %s. Changes from HEAD:\n", base, opts.root, name, gw)
@@ -407,7 +404,7 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 	cmd.Env = append(os.Environ(), "CODEX_ACCOUNT_ID="+id)
 	err = execute(cmd)
 	// A failed create may still have reached the gateway.
-	if pin != "" && cmd.Process != nil {
+	if snapshot != "" && cmd.Process != nil {
 		if err != nil && ctx.Err() == nil {
 			// A different base under this name confirms a collision.
 			existing, lookupErr := gw.managed(ctx, name)
@@ -417,8 +414,8 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 			}
 			err = fmt.Errorf("creation uncertain. Check hbox status %s before retrying: %w", name, err)
 		}
-		fmt.Printf("Keeping snapshot %s at %s until destroy.\n", snapshot, pin)
-		pin = ""
+		fmt.Printf("Keeping snapshot %s at %s until destroy.\n", snapshot, source)
+		snapshot = "" // Cancel the deferred rollback.
 	}
 	if err != nil {
 		return box, err
@@ -441,24 +438,26 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 		return box, err
 	}
 	return box, execute(gw.remote(ctx, name, "bash", "-ec", `
+export GIT_NO_REPLACE_OBJECTS=1
 git init -q -b work /sandbox/work
 cd /sandbox/work
-git fetch -q /sandbox/project.bundle HEAD
+git fetch -q /sandbox/project.bundle "$1"
 git checkout -q -B work FETCH_HEAD
 git config user.name Codex
 git config user.email codex@hbox.invalid
 rm /sandbox/project.bundle
-`))
+`, "setup", source))
 }
 
-func bundleHead(cmd *exec.Cmd) (string, error) {
+func bundleRef(cmd *exec.Cmd, ref string) (string, error) {
+	cmd.Args = append(cmd.Args, ref)
 	line, err := output(cmd)
 	if err != nil {
 		return "", err
 	}
 	fields := strings.Fields(line)
-	if len(fields) != 2 || fields[1] != "HEAD" || !commitID.MatchString(fields[0]) {
-		return "", errors.New("expected a single HEAD in the result bundle")
+	if len(fields) != 2 || fields[1] != ref || !commitID.MatchString(fields[0]) {
+		return "", fmt.Errorf("expected a single %s in the bundle", ref)
 	}
 	return fields[0], nil
 }
@@ -566,9 +565,13 @@ if [[ $tree != "$original" ]]; then
     export GIT_AUTHOR_EMAIL=hbox@hbox.invalid GIT_COMMITTER_EMAIL=hbox@hbox.invalid
     head=$(git commit-tree "$tree" -p "$head" -m "hbox worktree snapshot")
 fi
-# Give bundle create a private detached HEAD, leaving the agent's refs alone.
-echo "$head" > "$tmp/HEAD"
-export GIT_DIR="$tmp" GIT_COMMON_DIR="$common"
+# Ask Git to store HEAD privately, sharing only the object database.
+objects=$(git rev-parse --path-format=absolute --git-path objects)
+unset GIT_WORK_TREE GIT_COMMON_DIR
+export GIT_DIR="$tmp/pack.git"
+git init -q --bare --template= --object-format=sha1
+export GIT_OBJECT_DIRECTORY="$objects"
+git update-ref --no-deref HEAD "$head"
 if [[ "$2" == true ]]; then
     git bundle create - HEAD
 else
@@ -601,7 +604,7 @@ fi
 		}
 	}
 	// Never check out the agent's changes or accept remote ref names.
-	tip, err := bundleHead(git("bundle", "unbundle", bundle, "HEAD"))
+	tip, err := bundleRef(git("bundle", "unbundle", bundle), "HEAD")
 	if err != nil {
 		return err
 	}
@@ -612,6 +615,7 @@ fi
 	if err := execute(git("update-ref", "--no-deref", review, tip)); err != nil {
 		return err
 	}
+	gitPrefix := "git"
 	if create {
 		// The bundle contains LFS pointers, without a remote or external objects.
 		checkout := git("switch", "-q", "--detach", base)
@@ -639,9 +643,8 @@ fi
 		if len(overrides) != 0 {
 			prefix = "env -u " + strings.Join(overrides, " -u ") + " "
 		}
-		fmt.Printf("Review with: %sgit -C '%s' diff %s %s\n", prefix, strings.ReplaceAll(into, "'", "'\\''"), base, review)
-	} else {
-		fmt.Printf("Review with: git diff %s %s\n", base, review)
+		gitPrefix = prefix + "git -C '" + strings.ReplaceAll(into, "'", "'\\''") + "'"
 	}
+	fmt.Printf("Review with: %s --no-replace-objects diff %s %s\n", gitPrefix, base, review)
 	return nil
 }

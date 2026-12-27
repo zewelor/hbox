@@ -27,6 +27,10 @@ func command(tool string, args ...string) *exec.Cmd {
 
 func commandContext(ctx context.Context, tool string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, tool, args...)
+	// Git packs the original objects, regardless of local replacement refs.
+	if tool == "git" {
+		cmd.Env = append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1")
+	}
 	if ctx.Done() != nil {
 		// Stop timed probes immediately. Give interrupted transfers time to clean up.
 		if _, timed := ctx.Deadline(); !timed {

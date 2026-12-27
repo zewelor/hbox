@@ -19,6 +19,7 @@ func TestCollectOutsideRepository(test *testing.T) {
 	t := outsideSession(test)
 	dest := t.path("demo")
 	t.env["XDG_DATA_HOME"] = t.path("data")
+	t.env["GIT_NO_REPLACE_OBJECTS"] = "1"
 	base := git(t, "Demo", "rev-parse", "HEAD")
 	work := t.home + "/sandbox/work"
 	put(t, work+"/file", "committed")
@@ -33,7 +34,7 @@ func TestCollectOutsideRepository(test *testing.T) {
 		} else {
 			excludes(t, msg, "Saved review copy")
 		}
-		contains(t, out, "Review with: "+prefix+" diff "+base+" refs/hbox/demo/")
+		contains(t, out, "Review with: "+prefix+" --no-replace-objects diff "+base+" refs/hbox/demo/")
 		diff, err := t.command(".", "bash", "-ec", strings.TrimPrefix(out, "Review with: ")).CombinedOutput()
 		if err != nil {
 			t.Fatalf("review: %v: %s", err, diff)
@@ -201,7 +202,7 @@ exec /usr/bin/git "$@"`)
 	base := git(t, ".", "rev-parse", "HEAD")
 	imported, _ := cli(t, "", 0, "collect", "demo")
 	ref := git(t, ".", "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
-	check(t, imported, "Review with: git diff "+base+" "+ref+"\n")
+	check(t, imported, "Review with: git --no-replace-objects diff "+base+" "+ref+"\n")
 	check(t, git(t, ".", "show", ref+":file"), "pending")
 	check(t, git(t, ".", "rev-parse", "HEAD"), base)
 	t.dir = t.home
@@ -214,5 +215,5 @@ exec /usr/bin/git "$@"`)
 	cli(t, "", 1, "collect", "demo", "--into", "review")
 	t.dir = t.path("review")
 	out, _ := cli(t, "", 0, "collect", "demo")
-	contains(t, out, "Review with: git diff ")
+	contains(t, out, "Review with: git --no-replace-objects diff ")
 }

@@ -115,6 +115,11 @@ Your local branch, index, and working files stay in place. Local remotes,
 submodule repositories, and external Git LFS
 objects stay behind.
 
+Git bundles include the original history, even when `git replace` hides
+some of it locally. Check `git --no-replace-objects log -p` before sharing
+such a repository. hbox ignores replacement refs during transfer and in
+the printed review command. `--dirty` and `collect` still use files on disk.
+
 Before creating a sandbox, hbox prints the requested CPU and memory,
 resolved image digest and Git bundle size when sending a project.
 For local projects it warns when Git reports changes excluded from a
@@ -184,8 +189,9 @@ warns that the upload excludes them. This can happen when a staged edit
 was reverted on disk.
 The printed diff starts at the uploaded base, so it shows only agent changes.
 A normal merge can bring the snapshot into your history. Cherry-pick only
-commits after the base or apply a patch from `git diff --binary BASE TIP`,
-using the two revisions printed by `hbox collect`.
+commits after the base or apply a patch from
+`git --no-replace-objects diff --binary BASE TIP` using the two revisions
+printed by `hbox collect`.
 
 Run `hbox destroy demo` in the original repository. The local ref
 `refs/hbox-base/demo` keeps the snapshot reachable through garbage collection
@@ -426,9 +432,10 @@ hbox collect demo
 git for-each-ref refs/hbox/demo/
 ```
 
-Run the `git diff` command printed by `collect`. Review the changes before
-integrating them. The diff starts at the uploaded base even if you kept editing
-locally. Only work descending from that base is accepted.
+Run the review command printed by `collect`, including `--no-replace-objects`.
+Review the changes before integrating them. The diff starts at the uploaded
+base even if you kept editing locally. Only work descending from that base
+is accepted.
 
 `collect` keeps the agent's commits. If files differ from the sandbox HEAD,
 it adds a snapshot on top for review, leaving both checkouts and indexes alone.
@@ -480,7 +487,8 @@ hbox collect demo
 This creates `./demo`, named after the session, even when you run the
 command from your home directory. The new repository has the full history,
 no remote and a detached HEAD at the launch commit. Run the printed
-`git -C 'demo' diff …` command from the same directory to review the result.
+`git -C 'demo' --no-replace-objects diff …` command from the same directory
+to review the result.
 
 For later transfers, run the command **inside the copy**.
 
@@ -568,6 +576,11 @@ more expensive to maintain than these examples.
 `TestDeviceLifecycle` uses Rapid to generate sequences of device registration,
 removal, interrupted cleanup and name conflicts. It checks the SSH files and
 Sheprd catalog after each step.
+
+Transfer tests cover replacement refs with explicit examples and, on Git
+versions with configurable ref storage, all four local and sandbox pairings
+of `files` and `reftable`. These cases exercise the same session transitions,
+so a separate state machine would duplicate the round trips.
 
 `TestCollectDisk` varies staged and on-disk changes and checks that collecting
 the same files again with a reset index gives the same result. Replay either

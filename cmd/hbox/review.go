@@ -36,6 +36,10 @@ func outsideRepository(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	for key := range strings.FieldsSeq(keys) {
+		// hbox forces this setting for Git. It cannot redirect discovery.
+		if key == "GIT_NO_REPLACE_OBJECTS" {
+			continue
+		}
 		if _, set := os.LookupEnv(key); set {
 			return false, fmt.Errorf("cannot locate repository with %s set", key)
 		}

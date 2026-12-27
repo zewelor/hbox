@@ -21,7 +21,9 @@ const newSessionHelp = `New session options for hbox and hbox spawn:
                    Use -- before a prompt starting with a dash or matching a command.
   --dirty          Send the whole local Git worktree including non-ignored new files. Check files and history for secrets.
   --size SIZE      S (0.5 CPU, 1 GiB), M (1 CPU, 2 GiB, default), L (2 CPU, 8 GiB).
-  --image REF      Use a compatible registry image by tag or digest (default: ` + defaultImage + `).`
+  --image REF      Use a compatible registry image by tag or digest (default: ` + defaultImage + `).
+
+Uploads include the original history even when git replace hides commits locally.`
 
 const usage = `usage: hbox [options] [PROMPT] | hbox COMMAND [options]
 
@@ -150,6 +152,7 @@ Specify a name before the first message.
 
 Collect commits and uncommitted work from disk, including deletions and
 non-ignored new files. Review against the uploaded base. Wait for edits to finish.
+Collection and the printed review command ignore Git replacement refs.
 Omit name for this worktree's only session. Outside Git, hbox collect demo
 creates ./demo. If it already exists, repeat the command inside your earlier
 copy or choose a new directory with --into.

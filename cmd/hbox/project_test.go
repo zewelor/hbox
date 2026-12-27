@@ -62,7 +62,7 @@ func TestProjectRoundTrip(test *testing.T) {
 	ref := "refs/hbox/demo/" + tip
 	for range 2 {
 		out, _ := cli(t, "", 0, "collect", "demo")
-		check(t, out, "Review with: git diff "+base+" "+ref+"\n")
+		check(t, out, "Review with: git --no-replace-objects diff "+base+" "+ref+"\n")
 	}
 	check(t, git(t, ".", "rev-parse", ref), tip)
 	git(t, work, "switch", "-q", "--orphan", "unrelated")
@@ -119,7 +119,7 @@ func TestCollectWorktree(test *testing.T) {
 	out, msg := cli(t, "", 0, "collect", "demo")
 	contains(t, msg, "staged")
 	ref := git(t, ".", "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
-	check(t, out, "Review with: git diff "+base+" "+ref+"\n")
+	check(t, out, "Review with: git --no-replace-objects diff "+base+" "+ref+"\n")
 	check(t, git(t, ".", "rev-parse", ref+"^"), base)
 	check(t, git(t, ".", "ls-tree", "--name-only", ref), "new file\ntracked")
 	check(t, git(t, ".", "show", ref+":tracked"), "agent disk")
@@ -218,7 +218,7 @@ func TestCollectDisk(test *testing.T) {
 				}
 				return ""
 			}
-			_, ref, ok := strings.Cut(out, "Review with: git diff "+head+" ")
+			_, ref, ok := strings.Cut(out, "Review with: git --no-replace-objects diff "+head+" ")
 			if err != nil || !ok {
 				rt.Fatalf("collect: %v %s", err, b)
 			}
@@ -263,7 +263,7 @@ func TestCollectOnlyDeletion(test *testing.T) {
 	}
 	out, _ := cli(t, "", 0, "collect", "demo")
 	ref := git(t, ".", "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
-	check(t, out, "Review with: git diff "+base+" "+ref+"\n")
+	check(t, out, "Review with: git --no-replace-objects diff "+base+" "+ref+"\n")
 	check(t, git(t, ".", "diff", "--name-status", base, ref), "D\tremoved")
 	check(t, read(t, "removed"), "old")
 }
@@ -695,7 +695,7 @@ git commit -qam result`)
 	git(t, work, "config", "status.showUntrackedFiles", "no")
 	put(t, work+"/extra", "pending")
 	auto, _ := cli(t, "", 0, "collect", "demo")
-	contains(t, auto, "git -C 'demo' diff ")
+	contains(t, auto, "git -C 'demo' --no-replace-objects diff ")
 	const dest = "agent's review"
 	t.env["GIT_DIR"] = home + "/source/.git"
 	t.env["GIT_WORK_TREE"] = home + "/source"
@@ -1097,7 +1097,7 @@ func TestDirtyProject(test *testing.T) {
 		contains(t, msg, "merge", "snapshot")
 		ref = git(t, ".", "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
 		check(t, git(t, ".", "rev-parse", ref+"^"), tip)
-		check(t, out, "Review with: git diff "+base+" "+ref+"\n")
+		check(t, out, "Review with: git --no-replace-objects diff "+base+" "+ref+"\n")
 		check(t, git(t, ".", "diff", "--name-only", base, ref), "result\ntracked")
 	}
 	cli(t, "no\n", 1, "destroy")
@@ -1243,4 +1243,152 @@ func TestDirtySparseCheckout(test *testing.T) {
 	_, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "inspect")
 	contains(t, msg, "sparse checkout")
 	excludes(t, read(t, home+"/calls"), "sandbox create")
+}
+
+// Make the on-disk files match a replacement commit, while the actual HEAD
+// that Git packs still contains the original tree.
+func replaceHead(t *fixture, dir string) {
+	t.Helper()
+	put(t, filepath.Join(dir, "file"), "replacement\n")
+	git(t, dir, "add", "file")
+	tree := git(t, dir, "write-tree")
+	replacement := git(t, dir, "commit-tree", tree, "-p", "HEAD^", "-m", "replacement")
+	git(t, dir, "replace", "HEAD", replacement)
+	check(t, git(t, dir, "status", "--porcelain", "--", "file"), "")
+}
+
+func TestDirtyReplacement(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	put(t, "file", "original\n")
+	git(t, ".", "add", "file")
+	git(t, ".", "commit", "-qm", "original")
+	replaceHead(t, ".")
+	cli(t, "", 0, "spawn", "--dirty", "demo")
+	check(t, read(t, t.home+"/sandbox/work/file"), "replacement\n")
+	check(t, git(t, ".", "show", "HEAD:file"), "replacement")
+}
+
+func TestSetupReplacement(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	work := t.home + "/sandbox/work"
+	// A custom image can already have a Git repository at the upload path.
+	git(t, ".", "init", "-q", "-b", "work", work)
+	put(t, "file", "local")
+	put(t, t.home+"/other", "other")
+	original := git(t, work, "hash-object", "-w", t.path("file"))
+	other := git(t, work, "hash-object", "-w", t.home+"/other")
+	git(t, work, "replace", original, other)
+	cli(t, "", 0, "spawn", "--dirty", "demo")
+	check(t, read(t, work+"/file"), "local")
+	check(t, git(t, work, "show", "HEAD:file"), "other")
+}
+
+func TestCollectReplacement(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	cli(t, "", 0, "spawn", "demo")
+	work := t.home + "/sandbox/work"
+	put(t, work+"/file", "original\n")
+	git(t, work, "add", "file")
+	git(t, work, "commit", "-qm", "original")
+	replaceHead(t, work)
+	cli(t, "", 0, "collect", "demo")
+	ref := git(t, ".", "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
+	check(t, git(t, ".", "show", ref+":file"), "replacement")
+	cli(t, "", 0, "collect", "demo", "--into", "review")
+	check(t, git(t, "review", "show", ref+":file"), "replacement")
+	t.dir = t.home
+	cli(t, "", 0, "collect", "demo")
+	check(t, git(t, "demo", "show", ref+":file"), "replacement")
+	check(t, git(t, work, "show", "HEAD:file"), "replacement")
+}
+
+func TestReviewReplacement(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	put(t, "file", "original\n")
+	git(t, ".", "add", "file")
+	git(t, ".", "commit", "-qm", "original")
+	cli(t, "", 0, "spawn", "demo")
+	replaceHead(t, ".")
+	put(t, t.home+"/sandbox/work/file", "agent\n")
+	out, _ := cli(t, "", 0, "collect", "demo")
+	diff, err := t.command(".", "bash", "-ec", strings.TrimPrefix(out, "Review with: ")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("review: %v: %s", err, diff)
+	}
+	contains(t, string(diff), "-original", "+agent")
+}
+
+func TestDirtyBundleRefPath(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	const path = "refs/hbox-base/demo"
+	put(t, path, "local")
+	cli(t, "", 0, "spawn", "--dirty", "demo")
+	check(t, read(t, t.home+"/sandbox/work/"+path), "local")
+}
+
+func TestDirtyPinChangedBeforePacking(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	put(t, "file", "local")
+	tool(t, "git", `if [[ "$*" == "bundle create "* ]]; then
+    /usr/bin/git update-ref refs/hbox-base/demo HEAD
+fi
+exec /usr/bin/git "$@"`)
+	_, msg := cli(t, "", 1, "spawn", "--dirty", "demo")
+	contains(t, msg, "does not match snapshot")
+	excludes(t, read(t, t.home+"/calls"), "sandbox create", "sandbox upload")
+	check(t, git(t, ".", "rev-parse", "refs/hbox-base/demo"), git(t, ".", "rev-parse", "HEAD"))
+}
+
+func TestProjectRefFormats(test *testing.T) {
+	for _, local := range []string{"files", "reftable"} {
+		for _, remote := range []string{"files", "reftable"} {
+			test.Run(local+"/"+remote, func(test *testing.T) {
+				test.Parallel()
+				t := localSession(test)
+				if git(t, ".", "rev-parse", "--show-ref-format") == "--show-ref-format" {
+					test.Skip("Git lacks configurable ref formats")
+				}
+				t.env["GIT_DEFAULT_REF_FORMAT"] = local
+				git(t, ".", "clone", "-q", ".", "../client")
+				t.dir = t.path("../client")
+				check(t, git(t, ".", "rev-parse", "--show-ref-format"), local)
+				put(t, "file", "staged")
+				git(t, ".", "add", "file")
+				put(t, "file", "disk")
+				head := git(t, ".", "rev-parse", "HEAD")
+				index := read(t, ".git/index")
+
+				t.env["GIT_DEFAULT_REF_FORMAT"] = remote
+				cli(t, "", 0, "spawn", "--dirty", "demo")
+				work := t.home + "/sandbox/work"
+				check(t, git(t, work, "rev-parse", "--show-ref-format"), remote)
+				base := git(t, ".", "rev-parse", "refs/hbox-base/demo")
+				check(t, git(t, work, "rev-parse", "HEAD"), base)
+				check(t, read(t, work+"/file"), "disk")
+				refs := git(t, work, "show-ref")
+				agentIndex := read(t, work+"/.git/index")
+				put(t, work+"/result", "agent")
+				for range 2 {
+					cli(t, "", 0, "collect", "demo")
+				}
+				ref := git(t, ".", "for-each-ref", "--format=%(refname)", "refs/hbox/demo")
+				check(t, git(t, ".", "diff", "--name-only", base, ref), "result")
+				check(t, git(t, ".", "rev-parse", "HEAD"), head)
+				check(t, read(t, ".git/index"), index)
+				check(t, read(t, "file"), "disk")
+				cli(t, "", 0, "collect", "demo", "--into", "review")
+				check(t, git(t, "review", "rev-parse", "HEAD"), base)
+				check(t, git(t, "review", "show", ref+":result"), "agent")
+				check(t, git(t, work, "symbolic-ref", "HEAD"), "refs/heads/work")
+				check(t, git(t, work, "show-ref"), refs)
+				check(t, read(t, work+"/.git/index"), agentIndex)
+			})
+		}
+	}
 }
