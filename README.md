@@ -39,7 +39,7 @@ the launch or resend the prompt.
 
 ## Delegate from local Codex
 
-The optional **hbox** plugin (0.4.1) adds one skill, `$hbox:delegate`. It needs a
+The optional **hbox** plugin (0.4.2) adds one skill, `$hbox:delegate`. It needs a
 local Codex CLI with `codex plugin add`, [hbox setup](#setup) and the
 hbox CLI with `[name [PROMPT]]` in `hbox spawn --help`. Install the plugin
 directly from [zewelor/hbox](https://github.com/zewelor/hbox).
