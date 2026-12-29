@@ -48,7 +48,18 @@ check_prefixes '' spawn collect list attach shell status destroy
 check s s
 start_flags=(dirty size image help)
 check_prefixes '--' $start_flags
-check_prefixes 'spawn --' $start_flags empty
+check_prefixes 'spawn --' $start_flags empty input
+check 'spawn --input one --inp' 'spawn --input one --input'
+(
+  cd "$HOME"
+  : > ./-report.txt
+  check 'spawn --input ' 'spawn --input ./-report.txt'
+  check 'spawn --input -rep' 'spawn --input ./-report.txt'
+  check 'spawn --input=-rep' 'spawn --input=-report.txt'
+  : > ./report.txt
+  check 'spawn --input rep' 'spawn --input report.txt'
+  (( failures == 0 ))
+)
 check_prefixes 'list --' names help
 check_prefixes 'list --names --' help
 check_prefixes 'collect --' into help

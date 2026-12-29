@@ -121,7 +121,7 @@ func run(args []string) error {
 				i++
 				inline = args[i]
 			}
-			if strings.TrimSpace(inline) == "" {
+			if inline == "" || (flag != "--input" && strings.TrimSpace(inline) == "") {
 				usageError(flag + " requires a value")
 			}
 			return inline
@@ -142,6 +142,9 @@ name defaults to the repository name or local Git root name.
 Specify a name before the first message.
 
 --empty       Skip uploading committed Git history.
+--input FILE  Copy one local regular file to /sandbox/inputs/ before Codex starts.
+              Repeat for more files. Use distinct filenames and check for secrets.
+              The directory must be new. Mention the input paths in your prompt.
 
 ` + newSessionHelp + `
 
@@ -171,6 +174,8 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			names = true
 		case !end && action == "spawn" && option(arg, "--empty"):
 			spawn.empty = true
+		case !end && action == "spawn" && flag == "--input":
+			spawn.inputs = append(spawn.inputs, value(""))
 		case !end && canStart && arg == "--dirty":
 			spawn.dirty = true
 		case !end && canStart && flag == "--image":
@@ -359,7 +364,7 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 	case "destroy":
 		return gw.destroy(name, box)
 	case "shell":
-		if err := gw.connect(name, false, ""); err != nil {
+		if err := gw.connect(name, box.ID, nil); err != nil {
 			return err
 		}
 		path, err := exec.LookPath("herdr-core")
@@ -369,7 +374,7 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 		return syscall.Exec(path, []string{"herdr-core", "attach", "hbox-" + name + "/shell"}, os.Environ())
 	}
 	if action == "spawn" {
-		if err := gw.connect(name, true, spawn.prompt); err != nil {
+		if err := gw.connect(name, box.ID, &spawn); err != nil {
 			return err
 		}
 		fmt.Println("Codex started on", name)

@@ -28,10 +28,15 @@ _hbox() {
     shift words
     (( CURRENT-- ))
     # A positional message suppresses insertion of a matching option in Zsh.
-    local positional=''
+    local positional='' input_files='_files'
     [[ $PREFIX == -* ]] && positional='()'
+    # A separate value starting with '-' would be parsed as another flag.
+    if [[ $words[CURRENT-1] == --input && ( -z $PREFIX || $PREFIX == -* ) ]]; then
+      input_files='_files -P ./'
+    fi
     _arguments -S "${start_opts[@]}" \
       '(--dirty)--empty[Skip the project upload]' \
+      "*--input=[Copy a local file to /sandbox/inputs/ before launch]:file:$input_files" \
       "1:owner/repo, Git URL or sandbox name:$positional" \
       "2:sandbox name or initial message:$positional" \
       "3:initial message:$positional"

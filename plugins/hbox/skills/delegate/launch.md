@@ -55,6 +55,22 @@ For that option, explain that the entire worktree is included
 staged ones). Check for secrets and get explicit permission for that upload
 before adding `--dirty` to the command below.
 
+For extra data outside the Git upload, require `--input FILE` in
+`hbox spawn --help`. Use only individual files the user authorized for
+this gateway. Check for secrets, including inside archives. Stop if
+sharing is unclear, a required file is unavailable or the CLI lacks support.
+Never expand a directory or glob, or add `--dirty` to supply missing data.
+
+Use one quoted `--input "/absolute/path/to/file"` per approved regular file.
+Use distinct UTF-8 filenames and avoid symlinks. Ignored files go
+through unchanged. Give Codex the paths under `/sandbox/inputs/` in the
+prompt. Keep project edits under `/sandbox/work` for collection.
+Record the gateway, name and ID printed before the upload. On failure or
+interruption, report possible partial files under `/sandbox/.hbox-inputs`.
+Before inspecting the session, match the recorded ID to the current
+sandbox ID on the same gateway. Stop on changed or uncertain identity.
+Do not repeat spawn.
+
 ## Prepare the prompt and launch
 
 Prepare one secret-free prompt with scope, constraints, requirements and
@@ -82,8 +98,9 @@ through Codex's automatic reviewer. Respect a denial and report the blocker."
 Give the user the launch HEAD, an unused name and `hbox status NAME`.
 Use up to 19 lowercase letters, digits and internal hyphens, starting with
 a letter. Recheck HEAD immediately before launch. Stop if it changed.
-Run `hbox spawn NAME -- "PROMPT"` once, passing the prompt as one safely
-quoted argument. Put any approved `--dirty` or selected `--image REF` before NAME.
+Run `hbox spawn [options] NAME -- "PROMPT"` once, passing the prompt as one safely
+quoted argument. Put approved inputs, any approved `--dirty` and the selected
+`--image REF` (if needed) before NAME.
 Launch named sessions sequentially because hbox locks local updates.
 Remote tasks can run in parallel.
 

@@ -99,9 +99,11 @@ func (gw gateway) terminals(ctx context.Context, name string, flags ...string) (
 	return named, nil
 }
 
-func (gw gateway) connect(name string, codex bool, prompt string) error {
+func (gw gateway) connect(name, id string, spawn *spawnOptions) error {
 	init := gw.remote(context.Background(), name, "mkdir", "-p", "/sandbox/work")
-	if codex {
+	var prompt string
+	if spawn != nil {
+		prompt = spawn.prompt
 		// Only the gateway handle belongs in the sandbox. Never use local Codex credentials.
 		init = gw.remote(context.Background(), name, "bash", "-c", `set -eu
 export HOME=/sandbox
@@ -137,7 +139,13 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 	if prompt != "" && len(live) != 0 {
 		return fmt.Errorf("%s already has terminal history. Message withheld. Check hbox status %s", name, name)
 	}
-	if _, ok := live["codex"]; codex && !ok {
+	if spawn != nil && len(spawn.inputs) > 0 {
+		// Herdr setup can outlive the sandbox that received the inputs.
+		if err := gw.checkSandbox(context.Background(), name, id); err != nil {
+			return fmt.Errorf("before starting Codex on %s (ID %s): %w", name, id, err)
+		}
+	}
+	if _, ok := live["codex"]; spawn != nil && !ok {
 		fmt.Fprintf(os.Stderr, "Starting a new Codex process on %s.\n", name)
 		args := []string{"env", "SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt",
 			"SQLITE_TMPDIR=/tmp", "codex", "--no-daemon", "--approve-for-me"}
@@ -153,7 +161,7 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 	}
 	if _, ok := live["shell"]; !ok {
 		if err := start("shell", "bash", "-i"); err != nil {
-			if !codex {
+			if spawn == nil {
 				return err
 			}
 			fmt.Fprintf(os.Stderr, "Warning: could not start Bash: %v. Retry with hbox shell %s.\n", err, name)

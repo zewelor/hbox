@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"errors"
@@ -22,6 +23,7 @@ const defaultImage = "ghcr.io/zewelor/codex:latest"
 
 type spawnOptions struct {
 	repo, image, size, prompt string
+	inputs                    []string
 	root, key, gitDir         string
 	empty, dirty              bool
 }
@@ -284,8 +286,19 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 		return box, err
 	}
 	defer func() { reportCleanup(os.RemoveAll(tmp)) }()
+	inputsDir := filepath.Join(tmp, "inputs")
+	inputs, err := prepareInputs(ctx, inputsDir, opts.inputs)
+	if err != nil {
+		return box, err
+	}
 	bundle := filepath.Join(tmp, "project.bundle")
 	args := []string{"--name", name, "--label", label}
+	// A name can be reused between create and the first lookup by name.
+	var launch string
+	if len(inputs) > 0 {
+		launch = rand.Text()
+		args = append(args, "--label", "hbox-launch="+launch)
+	}
 	source := "HEAD"
 	var base, snapshot string
 	if !opts.empty {
@@ -427,17 +440,37 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 	if box.ID == "" {
 		return box, fmt.Errorf("%s: missing sandbox ID", name)
 	}
-	if opts.empty {
-		return box, nil
+	if len(inputs) > 0 {
+		if box.Labels["hbox-launch"] != launch {
+			return box, fmt.Errorf("%s: Sandbox changed before transfer. Upload cancelled", name)
+		}
+		// Interrupts preserve the signal exit code without printing a transfer error.
+		fmt.Printf("Transfer target: %s on %s (ID %s).\n", name, gw, box.ID)
 	}
-	if box.Labels["hbox-base"] != base || box.Labels["hbox-project"] != opts.key {
-		return box, fmt.Errorf("%s: sandbox base does not match the project bundle, upload cancelled", name)
+	if !opts.empty {
+		if box.Labels["hbox-base"] != base || box.Labels["hbox-project"] != opts.key {
+			return box, fmt.Errorf("%s: sandbox base does not match the project bundle, upload cancelled", name)
+		}
+		if len(inputs) == 0 {
+			fmt.Printf("If setup fails, inspect with hbox shell %s before retrying.\n", name)
+		}
+		if err := gw.uploadProject(ctx, name, bundle, source); err != nil {
+			return box, err
+		}
 	}
-	fmt.Printf("If setup fails, inspect with hbox shell %s before retrying.\n", name)
+	if len(inputs) > 0 {
+		if err := gw.uploadInputs(ctx, name, box.ID, inputsDir, inputs); err != nil {
+			return box, fmt.Errorf("input transfer to %s (ID %s) failed: %w", name, box.ID, err)
+		}
+	}
+	return box, nil
+}
+
+func (gw gateway) uploadProject(ctx context.Context, name, bundle, source string) error {
 	if err := execute(gw.sandbox(ctx, "upload", "--no-git-ignore", name, bundle, "/sandbox/project.bundle")); err != nil {
-		return box, err
+		return err
 	}
-	return box, execute(gw.remote(ctx, name, "bash", "-ec", `
+	return execute(gw.remote(ctx, name, "bash", "-ec", `
 export GIT_NO_REPLACE_OBJECTS=1
 git init -q -b work /sandbox/work
 cd /sandbox/work

@@ -505,6 +505,28 @@ esac`)
 	}
 }
 
+func TestInputSandboxReplacedBeforeFirstLookup(test *testing.T) {
+	test.Parallel()
+	for _, tc := range []struct {
+		name, launch string
+		args         []string
+	}{
+		{"empty without label", "", []string{"spawn", "--empty", "--input", "report", "demo"}},
+		{"same project and base", "other-launch", []string{"spawn", "--input", "report", "demo"}},
+	} {
+		test.Run(tc.name, func(test *testing.T) {
+			t := localSession(test)
+			put(t, "report", "private")
+			// The first get sees another hbox sandbox under the same name.
+			t.env["REPLACEMENT_LAUNCH"] = tc.launch
+			out, msg := cli(t, "", 1, tc.args...)
+			contains(t, msg, "demo", "Sandbox changed")
+			excludes(t, out, "Transfer target:")
+			excludes(t, read(t, t.home+"/calls"), "sandbox upload", "sandbox exec", "herdr-core run")
+		})
+	}
+}
+
 func TestInterruptedTransfer(test *testing.T) {
 	test.Parallel()
 	for _, tc := range []struct {
@@ -611,21 +633,31 @@ case "$2" in
      hbox-dirty=*) echo "${arg#*=}" > "$HOME/dirty";;
      hbox-base=*) echo "${arg#*=}" > "$HOME/base";;
      hbox-project=*) echo "${arg#*=}" > "$HOME/project";;
+     hbox-launch=*) echo "${arg#*=}" > "$HOME/launch";;
    esac; done;;
  get)
-   project= dirty= id=`+uid+`
+   project= dirty= base= launch= id=`+uid+`
    if [[ -f "$HOME/box-id" ]]; then id=$(<"$HOME/box-id"); fi
+   if [[ -f "$HOME/base" ]]; then base=$(<"$HOME/base"); fi
    if [[ -f "$HOME/project" ]]; then project=$(<"$HOME/project"); fi
    if [[ -f "$HOME/dirty" ]]; then dirty=$(<"$HOME/dirty"); fi
-   printf '{"id":"%s","phase":"Ready","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s","hbox-dirty":"%s"}}' \
-        "$id" "$(<"$HOME/base")" "$project" "$dirty";;
+   if [[ -f "$HOME/launch" ]]; then launch=$(<"$HOME/launch"); fi
+   printf '{"id":"%s","phase":"Ready","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s","hbox-dirty":"%s","hbox-launch":"%s"}}' \
+        "$id" "$base" "$project" "$dirty" "${REPLACEMENT_LAUNCH-$launch}";;
  ssh-config) `+sshConfig+`;;
  delete) exit "${DELETE_STATUS:-0}";;
- upload) cp "${9}" "$HOME${10}";;
+ upload)
+   if [[ ${10} == /sandbox/project.bundle ]]; then echo "Starting bundle upload"; fi
+   # OpenShell nests the source directory under an existing destination.
+   cp -R "${9}" "$HOME${10}"
+   if [[ -d ${9} && -x "$HOME/after-upload" ]]; then
+     cd "$HOME${10}/${9##*/}"
+     exec "$HOME/after-upload"
+   fi;;
  exec)
    while [[ "$1" != -- ]]; do shift; done; shift
    case "$*" in
-     *CODEX_AUTH_ACCESS_TOKEN*) exit 0;;
+     *CODEX_AUTH_ACCESS_TOKEN*) touch "$HOME/auth-init"; exit 0;;
      "hc ls --json"|"hc ls --json --all")
        if [[ "${MODE:-new}" == finished && "$*" == *" --all" ]]; then
          echo '{"terminals":[{"name":"codex","address":"t7","state":"finished","exit_code":0}]}'
@@ -677,9 +709,11 @@ func TestRemoteProject(test *testing.T) {
 esac`)
 	tool(t, "codex", `[[ "$#" == 4 && "$*" == "--no-daemon --approve-for-me -- Update the file and commit." ]]
 [[ $(cat file) == original ]]
+[[ $(cat "$HOME/sandbox/inputs/notes") == instructions ]]
 printf changed > file
 git commit -qam result`)
-	cli(t, "", 0, "spawn", "org/demo", "demo", "Update the file and commit.")
+	put(t, "notes", "instructions")
+	cli(t, "", 0, "spawn", "--input", "notes", "org/demo", "demo", "Update the file and commit.")
 	contains(t, read(t, "calls"), "--name demo", "--label hbox-base="+base)
 	work := home + "/sandbox/work"
 	check(t, git(t, work, "remote"), "")

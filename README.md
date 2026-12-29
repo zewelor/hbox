@@ -13,7 +13,7 @@ as soon as Codex starts.
 > **Use a trusted, disposable test repository.** The first launch sends the full history
 > reachable from `HEAD`, including deleted files and any previously committed
 > secrets. Staged, unstaged and untracked changes stay local by default.
-> With `--dirty`, check your files for secrets too. There is no secret scan.
+> With `--dirty` or `--input`, check your files for secrets too. There is no secret scan.
 > In new sandboxes, hbox marks only `/sandbox/work` as trusted in the sandbox's
 > Codex configuration. Codex can load project configuration and run hooks
 > without asking you to trust the folder. Existing sandbox configuration files
@@ -52,6 +52,8 @@ codex plugin add hbox@hbox
 Start a new Codex session in the disposable project you want to send.
 Only use history you can share with your gateway, including deleted files.
 Commit required edits first or explicitly request [a local snapshot](#start-with-local-changes).
+For [additional inputs](#send-input-files), name each file you authorize
+the skill to share. The launcher must list `--input FILE` in `hbox spawn --help`.
 
 ```text
 $hbox:delegate Fix the failing parser tests and show me the diff.
@@ -63,7 +65,7 @@ the work, it suggests a local alternative. The remote agent checks uncertain
 requirements in the sandbox before expensive work. For example, container
 tests may require a running rootless daemon with access to the checkout.
 
-The skill runs `hbox spawn NAME -- "PROMPT"` once and monitors Codex through Herdr.
+The skill runs `hbox spawn [options] NAME -- "PROMPT"` once and monitors Codex through Herdr.
 It reports blockers as it observes them or on resume, including skipped
 checks, useful workarounds and any outputs that need separate recovery.
 
@@ -167,6 +169,44 @@ can also apply to child processes. Any code using a listed interpreter can
 make these requests. Read-only limits HTTP methods, so keep secrets and
 private package names out of public requests.
 
+### Send input files
+
+Use one `--input FILE` per local file with `hbox spawn`. For example, from a
+Git worktree, send HEAD and three extra files.
+
+```sh
+hbox spawn --input ../assets/images.zip --input ../assets/manifest.json \
+  --input "../reports/QA report.txt" review-images -- \
+  "Check the images against the manifest and QA report in /sandbox/inputs/."
+```
+
+Paths are relative to the directory where you run hbox, or absolute.
+For a filename starting with a dash, use `--input ./-report` or `--input=-report`.
+Use regular files with distinct UTF-8 filenames. hbox rejects directories,
+symlinks and duplicate filenames, even across different directories.
+It copies only the named inputs, including ignored files, without applying
+Git filters or unpacking archives. Allow local temporary space for the copies.
+
+Each file keeps its name in a new `/sandbox/inputs/` directory, outside
+`/sandbox/work`. Mention the paths in your prompt. `collect` skips this
+directory. The project upload is independent of these files. You can also
+use `--input` with a remote repository, `--empty` or `--dirty`. The latter
+still sends the entire snapshot.
+
+hbox uploads the private copies as one directory under `/sandbox/.hbox-inputs`.
+It checks the filenames and every SHA-256 checksum before moving the complete
+directory to `/sandbox/inputs` and starting Codex. Both paths must be unused.
+
+For launches with inputs, hbox checks a random label set at creation before
+accepting the sandbox ID. It prints the sandbox name, gateway and ID before
+sending any files. Keep this line in case the transfer is interrupted.
+Avoid reusing the name during launch. OpenShell selects the sandbox by name
+and it can change between an ID check and the next command.
+A failed transfer can leave partial files under `/sandbox/.hbox-inputs`.
+Before inspecting with `hbox shell NAME`, compare the printed ID with the
+current ID on the same gateway. Stop if the IDs differ or you cannot confirm
+the original ID. Do not retry the launch blindly.
+
 ### Start with local changes
 
 Use `hbox --dirty` or `hbox spawn demo --dirty` for a new local session.
@@ -244,7 +284,7 @@ history. Use `hbox -- "status"` for a prompt matching a command name.
 For a leading dash, use `hbox -- "-leading prompt"` or
 `hbox spawn demo -- "-leading prompt"`.
 
-The prompt, `--dirty`, `--size` and `--image` apply only to new sessions.
+The prompt, `--dirty`, `--input`, `--size` and `--image` apply only to new sessions.
 If a worktree session already exists, use bare `hbox` to return or
 `hbox spawn NEW-NAME "PROMPT"` for a separate session. Start named sessions
 one at a time because hbox locks local updates. Once launched, the remote
@@ -301,7 +341,8 @@ Existing sandboxes keep their image and limits.
 | Sandbox | Access to [the Codex image](https://github.com/users/zewelor/packages/container/package/codex) at `ghcr.io/zewelor/codex:latest` and support for the [sandbox policy](cmd/hbox/policy.yaml) |
 
 The sandbox image supplies Git, Bash, jq (for the result tab), Node.js (for login), Codex and Herdr
-Core (`hc`). Optional name completion needs Zsh and GNU `timeout` on the desktop.
+Core (`hc`). Input transfers require `sha256sum` and GNU `mv` in the image.
+Optional name completion needs Zsh and GNU `timeout` on the desktop.
 
 Check that `openshell gateway list` shows only your trusted gateway. A second
 profile blocks hbox even if it is inactive. Replace `NAME` with the profile
@@ -476,8 +517,8 @@ hbox spawn git@example.org:team/repo.git demo
 
 `owner/repo` uses GitHub over HTTPS. Git clones the default branch into a
 temporary bare repository on your computer using your local Git authentication.
-Use a credential helper or SSH, never a token in the URL. Only the committed
-history reachable from the branch tip goes to the sandbox.
+Use a credential helper or SSH, never a token in the URL. The Git bundle
+contains only committed history reachable from the branch tip.
 
 Once edits have stopped, run this **outside a Git repository**.
 
@@ -517,7 +558,7 @@ Sandboxes started with `--empty` have no base commit and cannot use `collect`.
 | Command | Purpose |
 | --- | --- |
 | `hbox [options] [PROMPT]` | Start or return to the local worktree session. Use options and a prompt only on first launch. |
-| `hbox spawn [options] [name [PROMPT]]` | Send HEAD or use `--dirty` for a local snapshot. See `hbox spawn --help` for size and image options. |
+| `hbox spawn [options] [name [PROMPT]]` | Send HEAD or use `--dirty` for a local snapshot. Repeat [`--input FILE`](#send-input-files) for extra files. See `hbox spawn --help` for size and image options. |
 | `hbox spawn [options] repo [name [PROMPT]]` | Start from GitHub shorthand, HTTPS or SSH. |
 | `hbox spawn [options] --empty [name [PROMPT]]` | Start without uploading a project. Supply a name outside a Git checkout. |
 | `hbox list [--names]` | List sandboxes managed by hbox. |
@@ -540,8 +581,10 @@ needs to create a user namespace for its inner sandbox. Codex may request a
 retry, which the automatic reviewer can decline. If Codex asks you directly,
 review the exact command and grant one-time approval only if it is safe to run.
 
-**Interrupted upload.** Run `hbox shell demo`, then `git -C /sandbox/work status`
-in the sandbox. The shell works independently of the Codex login helper.
+**Interrupted upload.** If you used `--input`, first
+[confirm the original sandbox ID](#send-input-files). Run `hbox shell demo`.
+For a Git project, run `git -C /sandbox/work status` in the sandbox.
+The shell works independently of the Codex login helper.
 `attach` cannot retry the upload or start Codex.
 Preserve any work before recreating an incomplete sandbox.
 
@@ -574,6 +617,13 @@ positional CLI, explicit cases cover reserved words, leading dashes, message
 boundaries and retries. The small set of parsing decisions and unchanged
 concurrency model make a separate generated state machine or formal model
 more expensive to maintain than these examples.
+
+For `--input`, explicit cases cover one directory upload, name reuse before
+the first lookup, later ID changes, missing or extra files, corruption and collisions
+before and after upload. The transfer has a fixed order and no retries or
+concurrent steps. Generated sequences or a formal model would duplicate
+these checks.
+
 `TestDeviceLifecycle` uses Rapid to generate sequences of device registration,
 removal, interrupted cleanup and name conflicts. It checks the SSH files and
 Sheprd catalog after each step.

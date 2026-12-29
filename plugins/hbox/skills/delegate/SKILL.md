@@ -66,6 +66,8 @@ or known blockers (including a required Docker daemon). Offer alternatives
 and get agreement before changing scope.
 
 Explain history exposure and sandbox trust. Confirm sharing if unclear.
+For extra input files, follow [Launch](launch.md#plan-access-and-upload)
+and send only the individual files the user authorized.
 If local edits are needed, ask for a commit unless the user explicitly
 requests a supported snapshot. Explain its scope, check for secrets and
 get explicit upload permission before using `--dirty`.
