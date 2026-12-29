@@ -39,7 +39,7 @@ the launch or resend the prompt.
 
 ## Delegate from local Codex
 
-The optional **hbox** plugin (0.4.2) adds one skill, `$hbox:delegate`. It needs a
+The optional **hbox** plugin adds one skill, `$hbox:delegate`. It needs a
 local Codex CLI with `codex plugin add`, [hbox setup](#setup) and the
 hbox CLI with `[name [PROMPT]]` in `hbox spawn --help`. Install the plugin
 directly from [zewelor/hbox](https://github.com/zewelor/hbox).
@@ -146,7 +146,7 @@ for Codex. The embedded `codex_services` rule covers additional OpenAI and
 GitHub endpoints. Each destination also needs a route through the cluster
 network and any upstream proxy.
 
-Every new sandbox allows read-only HTTPS requests to these public registries
+Every new sandbox allows read-only HTTPS requests to these public sources
 for its lifetime, even when the laptop is offline. Updating the launcher leaves
 existing sandboxes unchanged. Updating the plugin alone cannot change policy.
 
@@ -154,6 +154,7 @@ existing sandboxes unchanged. Updating the plugin alone cannot change policy.
 | --- | --- | --- |
 | npm | `/usr/local/bin/node` | `registry.npmjs.org` |
 | PyPI | `/usr/local/bin/uv`, `/usr/local/bin/python3.15` | `pypi.org`, `files.pythonhosted.org` |
+| Python interpreters | `/usr/local/bin/uv` | `releases.astral.sh` |
 | RubyGems | `/usr/local/bin/ruby` | `rubygems.org`, `index.rubygems.org` |
 | Go modules | `/usr/local/go/bin/go` | `proxy.golang.org`, `sum.golang.org` |
 
@@ -602,6 +603,7 @@ these downloads from a temporary directory with the matching tools installed.
 
 ```sh
 npm install --cache "$(mktemp -d)" --ignore-scripts --no-audit --no-fund @el4cteo/fast-anything@4.0.1
+UV_PYTHON_INSTALL_DIR="$(mktemp -d)" /usr/local/bin/uv python install --no-cache --no-bin 3.14
 uv pip install --no-cache --target ./packages --only-binary=:all: click==8.2.1
 python -m pip download --no-cache-dir --no-deps --only-binary=:all: click==8.2.1
 GOPATH="$(mktemp -d)" GOPROXY=https://proxy.golang.org go mod download -json pgregory.net/rapid@v1.3.0
@@ -609,9 +611,10 @@ printf '%s\n' 'source "https://rubygems.org"' 'gem "rake", "13.2.1"' > Gemfile
 BUNDLE_PATH=./vendor bundle install
 ```
 
-In the default image, run `curl -I https://registry.npmjs.org/click` and
+In the default image, run `curl -I https://releases.astral.sh/`,
+`curl -I https://registry.npmjs.org/click` and
 `node -e 'require("https").get("https://pypi.org/simple/click/")'` separately.
-Require explicit denials for both clients in `openshell logs NAME`.
+Require an explicit denial for each request in `openshell logs NAME`.
 A timeout alone does not demonstrate enforcement.
 
 Before switching an existing installation, compare both versions on a disposable

@@ -48,6 +48,11 @@ network_policies:
     endpoints:
       - { host: pypi.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
       - { host: files.pythonhosted.org, port: 443, protocol: rest, access: read-only, enforcement: enforce }
+  python_downloads:
+    binaries:
+      - path: /usr/local/bin/uv
+    endpoints:
+      - { host: releases.astral.sh, port: 443, protocol: rest, access: read-only, enforcement: enforce }
   rubygems:
     binaries:
       - path: /usr/local/bin/ruby

@@ -8,7 +8,7 @@ Otherwise, if `hbox spawn --help` supports `--image`, choose the smallest suitab
 [Codex image](https://github.com/zewelor/codex-images) and announce the choice.
 
 - The default includes Python, pip, uv, Node and npm.
-- `ghcr.io/zewelor/codex:latest-full` adds Go, native build tools, a JDK,
+- `ghcr.io/zewelor/codex:latest-full` adds Go, native build tools, Cairo, Fontconfig, a JDK,
   the Docker CLI, Compose and Buildx. The image provides no daemon.
   These images do not bundle Ruby. For Bundler, verify a compatible image
   with Ruby before launch. Also check for a Rust toolchain if needed.
@@ -27,11 +27,26 @@ the authorized offline option below. A sandbox rule cannot open that route.
 ## Public package downloads
 
 For required public packages, use the existing sandbox access first.
-New launchers grant read-only HTTPS access to npm, PyPI, RubyGems and Go
-registries at creation. Use `npm install --no-audit` for npm. These rules last
-for the sandbox lifetime. Do not request or add temporary access for a
-covered download. Older launchers, existing sessions and different binary
-paths can have different access. Cargo needs separate access.
+New launchers grant read-only HTTPS access to npm, PyPI, RubyGems, Go
+modules and Python downloads for the sandbox lifetime. Do not request or
+add temporary access for a covered download. Older launchers, existing
+sessions and different binary paths can have different access. Cargo needs
+separate access. Use `npm install --no-audit` for npm.
+
+If the project needs another Python version, include these steps in the
+remote task. If the project requires system Python (`only-system`), report
+the missing version instead of overriding that requirement.
+
+1. Use the image's `/usr/local/bin/uv` for downloads. A project-local copy
+   does not inherit its network rule. If the project pins another uv version,
+   use it offline with verified inputs or report the missing dependency.
+2. In a project-only subshell, run `UV_PYTHON_INSTALL_DIR=$(mktemp -d)` and
+   `export UV_PYTHON_INSTALL_DIR`. Keep that directory while the environment
+   uses it. This keeps other projects' interpreter selection unchanged.
+3. In the same subshell, replace `VERSION` with the required version and run
+   `/usr/local/bin/uv python install --no-bin VERSION`. Select it with
+   `--python VERSION` when creating the environment. Verify the environment's
+   Python version.
 
 Only the local delegate changes policy. Use existing authorization for the
 specific task or an approved category of temporary registry reads. If unclear,
@@ -49,6 +64,7 @@ client over a general interpreter. Never authorize a workspace-controlled binary
 | Client | Candidate HTTPS hosts | Notes |
 | --- | --- | --- |
 | uv or Python running pip | `pypi.org`, `files.pythonhosted.org` | Index and distribution files. Prefer locked wheels when available. |
+| `/usr/local/bin/uv` | `releases.astral.sh` | Python interpreters. GitHub fallback is outside this rule. |
 | Node running npm or npx | `registry.npmjs.org` | Use `--no-audit` for installs. Only scoped package lookups needing encoded slashes warrant `:allow-encoded-slash` after `enforce`. |
 | Ruby running Bundler | `rubygems.org`, `index.rubygems.org` | Prefer the compact index. Check Gemfile.lock for separate Git sources. |
 | Go | `proxy.golang.org`, `sum.golang.org` | Keep checksum verification. For public modules only, use `GOPROXY=https://proxy.golang.org` to avoid direct Git fallback. |
