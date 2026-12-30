@@ -257,3 +257,44 @@ func TestSharedFileProtection(test *testing.T) {
 		t.Fatal("followed symlink")
 	}
 }
+
+func TestDeviceProxyCommandHardening(test *testing.T) {
+	test.Run("tab separator and comment", func(test *testing.T) {
+		t := setupDevice(test)
+		shellTool(t, "/bin/sh", "openshell", `printf 'Host openshell-demo.default\n    # ProxyCommand ignored\n    ProxyCommand\t/usr/bin/openshell ssh-proxy\n'`)
+		addDevice(t)
+		got := read(t, entry)
+		contains(t, got, "# ProxyCommand ignored\n", "ProxyCommand\tenv -u OPENSHELL_GATEWAY -u OPENSHELL_GATEWAY_ENDPOINT -u OPENSHELL_GATEWAY_INSECURE /usr/bin/openshell")
+	})
+	test.Run("spaces around equals", func(test *testing.T) {
+		t := setupDevice(test)
+		shellTool(t, "/bin/sh", "openshell", `printf 'Host openshell-demo.default\n    ProxyCommand = /usr/bin/openshell ssh-proxy\n'`)
+		addDevice(t)
+		got := read(t, entry)
+		contains(t, got, "ProxyCommand = env -u OPENSHELL_GATEWAY -u OPENSHELL_GATEWAY_ENDPOINT -u OPENSHELL_GATEWAY_INSECURE /usr/bin/openshell")
+	})
+	test.Run("duplicate ProxyCommand rejected", func(test *testing.T) {
+		t := setupDevice(test)
+		shellTool(t, "/bin/sh", "openshell", `printf 'Host openshell-demo.default\n    ProxyCommand /usr/bin/openshell ssh-proxy\n    ProxyCommand /usr/bin/other\n'`)
+		if _, err := testGateway.device("demo", uid, false); err == nil {
+			t.Fatal("accepted SSH config with duplicate ProxyCommand")
+		}
+		absent(t, entry)
+	})
+	test.Run("missing ProxyCommand rejected", func(test *testing.T) {
+		t := setupDevice(test)
+		shellTool(t, "/bin/sh", "openshell", `printf 'Host openshell-demo.default\n    User sandbox\n'`)
+		if _, err := testGateway.device("demo", uid, false); err == nil {
+			t.Fatal("accepted SSH config without ProxyCommand")
+		}
+		absent(t, entry)
+	})
+}
+
+func TestDeviceRejectsDisabledProxyCommand(t *testing.T) {
+	for _, line := range []string{"ProxyCommand =   ", "ProxyCommand\tnone", "ProxyCommand = NONE  ", "ProxyCommand # disabled"} {
+		if _, err := hardenProxyCommand(line); err == nil {
+			t.Errorf("accepted %q", line)
+		}
+	}
+}

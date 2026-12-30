@@ -215,7 +215,10 @@ func (gw gateway) device(name, uid string, remove bool) (string, error) {
 	if host != "Host openshell-"+name+".default" {
 		return "", errors.New("unexpected OpenShell SSH alias")
 	}
-	options = strings.Replace(options, "ProxyCommand ", "ProxyCommand "+proxyEnv, 1)
+	options, err = hardenProxyCommand(options)
+	if err != nil {
+		return "", err
+	}
 	body := "Host " + target + `
     BatchMode yes
     PubkeyAuthentication no
@@ -234,4 +237,36 @@ func (gw gateway) device(name, uid string, remove bool) (string, error) {
 		}
 	}
 	return "ssh:" + key, writeFile(path, before, after)
+}
+
+func hardenProxyCommand(options string) (string, error) {
+	lines := strings.Split(options, "\n")
+	replaced := 0
+	for i, line := range lines {
+		trimmed := strings.TrimLeft(line, " \t")
+		if len(trimmed) < len("ProxyCommand") || !strings.EqualFold(trimmed[:len("ProxyCommand")], "ProxyCommand") {
+			continue
+		}
+		afterKey := trimmed[len("ProxyCommand"):]
+		if afterKey == "" {
+			return "", errors.New("empty OpenShell ProxyCommand")
+		}
+		if afterKey[0] != ' ' && afterKey[0] != '\t' && afterKey[0] != '=' {
+			continue
+		}
+		rest := strings.TrimLeft(afterKey, " \t")
+		if strings.HasPrefix(rest, "=") {
+			rest = strings.TrimLeft(rest[1:], " \t")
+		}
+		if rest == "" || rest[0] == '#' || strings.EqualFold(strings.TrimSpace(rest), "none") {
+			return "", errors.New("empty or disabled OpenShell ProxyCommand")
+		}
+		prefixLen := len(line) - len(rest)
+		lines[i] = line[:prefixLen] + proxyEnv + rest
+		replaced++
+	}
+	if replaced != 1 {
+		return "", errors.New("missing or ambiguous OpenShell ProxyCommand")
+	}
+	return strings.Join(lines, "\n"), nil
 }
