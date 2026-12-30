@@ -144,8 +144,11 @@ unchanged.
 
 hbox passes its [embedded policy](cmd/hbox/policy.yaml) to OpenShell when
 creating a sandbox. The `codex-chatgpt` provider adds access to `chatgpt.com`
-for Codex. The embedded `codex_services` rule covers additional OpenAI and
-GitHub endpoints. Each destination also needs a route through the cluster
+for Codex over HTTPS. The embedded `codex_services` rule allows the Codex binary
+to open a WebSocket and send text frames at `chatgpt.com/backend-api/codex/responses`.
+OpenShell 0.1.15 or newer lets Codex fall back to HTTPS POST on the same URL
+through the provider. The rule also covers additional OpenAI and GitHub
+endpoints. Each destination also needs a route through the cluster
 network and any upstream proxy.
 
 Every new sandbox allows read-only HTTPS requests to these public sources
@@ -367,7 +370,7 @@ Existing sandboxes keep their image and limits.
 | Component | Requirement |
 | --- | --- |
 | Desktop | Linux, Git, coreutils (including `stat`), skopeo, `herdr-core` and GNU `env`. Opening a device also requires Sheprd and OpenSSH. |
-| OpenShell | CLI and exactly one registered gateway profile, active and using HTTPS with mutual TLS (mTLS) in workspace `default` |
+| OpenShell | Gateway and supervisor 0.1.15 or newer, matching CLI and exactly one registered gateway profile, active and using HTTPS with mutual TLS (mTLS) in workspace `default` |
 | Authentication | A `codex-chatgpt` provider with a separately authorized ChatGPT session and your account UUID |
 | Sandbox | Access to [the Codex image](https://github.com/users/zewelor/packages/container/package/codex) at `ghcr.io/zewelor/codex:latest` and support for the [sandbox policy](cmd/hbox/policy.yaml) |
 
