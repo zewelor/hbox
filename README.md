@@ -109,9 +109,9 @@ If the work changes or any check fails before confirmation, the agent stops.
 
 | Step | On your laptop | In the sandbox |
 | --- | --- | --- |
-| **Spawn** | Pack `HEAD` or the requested snapshot into a Git bundle. Try to open a dedicated Sheprd device. | Check out branch `work` in `/sandbox/work`. Start interactive Codex and Bash. |
+| **Spawn** | Pack `HEAD` or the requested snapshot into a Git bundle, or skip the project upload with `--empty`. Try to open a dedicated Sheprd device. | Prepare `/sandbox/work`. Start interactive Codex and Bash. |
 | **Attach** | Select the device and reuse the Codex view when available. | Show the live terminal or saved output and exit status. |
-| **Collect** | Import commits under `refs/hbox/<name>/<commit>` and print a review command. | Include commits and uncommitted work on disk. |
+| **Collect** | Import a Git review ref or save a private [`work.tar` archive](#collect-without-a-git-base). | Use the launch metadata to select the transfer. |
 
 Your local branch, index, and working files stay in place. Local remotes,
 submodule repositories, and external Git LFS
@@ -392,7 +392,8 @@ Existing sandboxes keep their image and limits.
 | Sandbox | Access to [the Codex image](https://github.com/users/zewelor/packages/container/package/codex) at `ghcr.io/zewelor/codex:latest` and support for the [sandbox policy](cmd/hbox/policy.yaml) |
 
 The sandbox image supplies Git, Bash, jq (for the result tab), Node.js (for login), Codex and Herdr
-Core (`hc`). Input transfers require `sha256sum` and GNU `mv` in the image.
+Core (`hc`). Archive collection requires `tar` in the image. Input transfers
+require `sha256sum` and GNU `mv` in the image.
 Optional name completion needs Zsh and GNU `timeout` on the desktop.
 
 Check that `openshell gateway list` shows only your trusted gateway. A second
@@ -607,7 +608,30 @@ files and the index. If the launch commit is missing, use `--into` with a
 new directory. **`hbox destroy` leaves local copies in place.** Remove them
 manually only after saving any work you need elsewhere.
 
-Sandboxes started with `--empty` have no base commit and cannot use `collect`.
+### Collect without a Git base
+
+Start an empty workspace with `hbox spawn --empty NAME`. You can still
+[send input files](#send-input-files). When the sandbox is `Ready` and edits
+have stopped, run `hbox collect NAME` outside Git to create `./NAME/work.tar`.
+Inside a Git worktree, use an explicit new destination, for example
+`hbox collect NAME --into ../review` to create `../review/work.tar`.
+Use an unused directory for every archive transfer.
+
+The archive contains `work/` from `/sandbox/work`, including hidden and
+ignored files and any Git metadata created there. It records symlinks
+without following them. `/sandbox/inputs` is outside the archive. Check
+the scope for secrets before collecting or sharing the result. Special
+files may be omitted. Wait for writes to stop before collecting.
+
+hbox saves the archive with mode `0600`. Use `tar -tvf ./NAME/work.tar`
+to inspect the contents. Treat member names, links and contents as untrusted.
+Review them before copying selected files into a fresh private directory.
+Keep the archive out of a worktree you plan to upload.
+
+The launch determines the collection method. Running `git init` in an
+empty sandbox still produces an archive. A Git project uses its uploaded
+base and fails if the metadata or checkout is invalid. If collection
+fails, preserve the sandbox for inspection.
 
 ## Command reference
 
@@ -622,7 +646,7 @@ Sandboxes started with `--empty` have no base commit and cannot use `collect`.
 | `hbox status name` | Show the sandbox phase, available exit code and failure details on `Error`, or named terminal states on `Ready`. |
 | `hbox attach name` | Show the live terminal or saved output and exit status in Sheprd. |
 | `hbox shell name` | Connect to a persistent Bash separate from the GUI shell. Detach with Ctrl+backslash. |
-| `hbox collect [name] [--into dir]` | Import into this repository, create `./NAME` outside Git, or choose a new directory with `--into`. |
+| `hbox collect [name] [--into dir]` | Import a Git review ref or save `work.tar` for a session started without a Git base. Outside Git the default new directory is `./NAME`. |
 | `hbox destroy [name]` | Type the name to confirm deletion of the device, sandbox, and disk. |
 
 ## Troubleshooting
@@ -680,6 +704,14 @@ the first lookup, later ID changes, missing or extra files, corruption and colli
 before and after upload. The transfer has a fixed order and no retries or
 concurrent steps. Generated sequences or a formal model would duplicate
 these checks.
+
+For archive collection, use explicit cases for the finite combinations of
+launch labels and for transfer failures before publication. Compare a
+synthetic fixture's member listing and contents with an independent `tar`
+command. Include an empty workspace, `--input`, a repository initialized
+in the sandbox, ignored files and links. Verify failures for unreadable
+files, missing `tar`, interrupted writes, changed sandbox ID and a late
+destination collision. Confirm a failed Git collection leaves no archive.
 
 `TestDeviceLifecycle` uses Rapid to generate sequences of device registration,
 removal, interrupted cleanup and name conflicts. It checks the SSH files and

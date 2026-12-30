@@ -97,15 +97,16 @@ checking identity and rule first. Report any uncertain cleanup.
 
 Read [Collection](collect.md) before assessing results on return or resume,
 collecting or reviewing. Report failed, skipped and unverified checks.
-Keep the sandbox and disk on failure, `--empty`, no collected ref,
-unresolved warnings or unverified work. Check omitted artifacts even
-after interruption or no changes. Verify BASE and the exact imported ref
-before reviewing the diff. Stop on mismatch. Never merge or push.
+Keep the sandbox and disk on failure, unresolved warnings or unverified
+work. Check omitted artifacts even after interruption or no changes.
+For Git, verify BASE and the exact imported ref before reviewing the diff.
+Stop on mismatch or a missing ref. For `--empty`, review the archive and
+keep the sandbox and disk. Never merge or push.
 
 ## Delete after approval
 
 Only offer deletion after the task succeeded and you verified and reviewed
-the collected work. Check that nobody is still working in the sandbox.
+the collected Git ref. Check that nobody is still working in the sandbox.
 Before asking, read [Verify the result](collect.md#verify-the-result)
 and always check every worktree and artifact sum. Stop if anything is unverified.
 Account for staged-only changes, ignored files and anything needed elsewhere

@@ -453,14 +453,18 @@ func TestInvalidProject(test *testing.T) {
 	_, stderr := cli(t, "", 1, "spawn", "demo")
 	contains(t, stderr, "SHA-1")
 	excludes(t, read(t, "calls"), "sandbox create")
+	tool(t, "git", "exit 97")
 	for _, base := range []string{"", "HEAD", "--help"} {
 		t.env["BOX"] = `{"id":"one","labels":{"managed-by":"hbox","hbox-base":"` + base + `"}}`
 		_, msg := cli(t, "", 1, "collect", "demo")
-		if base == "" {
-			contains(t, msg, "no project was sent")
-		} else {
-			contains(t, msg, "invalid sandbox base")
-		}
+		contains(t, msg, "invalid sandbox base")
+		_, msg = cli(t, "", 1, "collect", "demo", "--into", "review")
+		contains(t, msg, "invalid sandbox base")
+	}
+	for _, key := range []string{"hbox-project", "hbox-dirty"} {
+		t.env["BOX"] = `{"id":"one","labels":{"managed-by":"hbox","` + key + `":"true"}}`
+		_, msg := cli(t, "", 1, "collect", "demo", "--into", "review")
+		contains(t, msg, "missing sandbox base")
 	}
 	excludes(t, read(t, "calls"), "sandbox exec")
 }
@@ -638,10 +642,14 @@ case "$2" in
  get)
    project= dirty= base= launch= id=`+uid+`
    if [[ -f "$HOME/box-id" ]]; then id=$(<"$HOME/box-id"); fi
-   if [[ -f "$HOME/base" ]]; then base=$(<"$HOME/base"); fi
+   if [[ -f "$HOME/launch" ]]; then launch=$(<"$HOME/launch"); fi
+   if [[ ! -f "$HOME/base" ]]; then
+     printf '{"id":"%s","phase":"Ready","labels":{"managed-by":"hbox","hbox-launch":"%s"}}' "$id" "${REPLACEMENT_LAUNCH-$launch}"
+     exit 0
+   fi
+   base=$(<"$HOME/base")
    if [[ -f "$HOME/project" ]]; then project=$(<"$HOME/project"); fi
    if [[ -f "$HOME/dirty" ]]; then dirty=$(<"$HOME/dirty"); fi
-   if [[ -f "$HOME/launch" ]]; then launch=$(<"$HOME/launch"); fi
    printf '{"id":"%s","phase":"Ready","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s","hbox-dirty":"%s","hbox-launch":"%s"}}' \
         "$id" "$base" "$project" "$dirty" "${REPLACEMENT_LAUNCH-$launch}";;
  ssh-config) `+sshConfig+`;;

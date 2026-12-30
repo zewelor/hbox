@@ -38,7 +38,7 @@ history is sent, including deleted files. Staged, unstaged and untracked changes
   list [--names]                     List managed sandboxes
   spawn [options] [--empty | repo] [name [PROMPT]]
                                      Start a separate interactive session
-  collect [name] [--into dir]        Import commits and uncommitted work for review
+  collect [name] [--into dir]        Review Git changes or save work.tar for --empty
   attach name                        Show live work or saved output in Sheprd
   shell name                         Attach to persistent Bash
   status name                        Show sandbox and terminal state
@@ -146,7 +146,7 @@ an HTTPS URL or git@host:path.
 name defaults to the repository name or local Git root name.
 Specify a name before the first message.
 
---empty       Skip uploading committed Git history.
+--empty       Start without a project. Collect saves work.tar.
 --input FILE  Copy one local regular file to /sandbox/inputs/ before Codex starts.
               Repeat for more files. Use distinct filenames and check for secrets.
               The directory must be new. Mention the input paths in your prompt.
@@ -164,7 +164,12 @@ Collection and the printed review command ignore Git replacement refs.
 Omit name for this worktree's only session. Outside Git, hbox collect demo
 creates ./demo. If it already exists, repeat the command inside your earlier
 copy or choose a new directory with --into.
---into  Create a new repository at the base commit in the specified directory.`)
+--into  Use a new directory. For Git, check out the uploaded base there.
+
+For --empty, collect NAME saves ./NAME/work.tar without extracting it.
+Inside Git, specify --into with a new directory, preferably outside the repo.
+The archive includes hidden and ignored files, Git metadata and possible secrets.
+Inspect it before extracting anything. Stop all writes before collecting.`)
 			case "destroy":
 				fmt.Println(`usage: hbox destroy [name]
 
@@ -446,10 +451,17 @@ func (gw gateway) transfer(action, name string, box sandboxInfo, spawn spawnOpti
 	ctx, stop := signal.NotifyContext(term, os.Interrupt)
 	defer stop()
 
+	if action == "collect" {
+		if err := box.validateCollection(); err != nil {
+			return box, err
+		}
+	}
+
 	// Git's own list covers repository-local overrides, including the index
 	// and object store. Keep them only for operations on the caller's checkout.
 	var overrides []string
-	if spawn.repo != "" || into != "" {
+	_, hasBase := box.Labels["hbox-base"]
+	if spawn.repo != "" || (into != "" && hasBase) {
 		keys, err := output(commandContext(ctx, "git", "rev-parse", "--local-env-vars"))
 		if err != nil {
 			return box, err

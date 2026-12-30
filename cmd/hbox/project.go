@@ -81,7 +81,7 @@ func (s *spawnOptions) local() error {
 	paths, err := command("git", "rev-parse", "--show-toplevel", "--absolute-git-dir").Output()
 	if err != nil {
 		if s.dirty {
-			return fmt.Errorf("--dirty requires a local Git worktree. To start without files use hbox spawn --empty NAME (no collect): %w", err)
+			return fmt.Errorf("--dirty requires a local Git worktree. To start without files use hbox spawn --empty NAME: %w", err)
 		}
 		return fmt.Errorf("open a local Git worktree or use hbox spawn REPO NAME: %w", err)
 	}
@@ -505,22 +505,35 @@ func bundleRef(cmd *exec.Cmd, ref string) (string, error) {
 	return fields[0], nil
 }
 
-func collectCollision(dir, name string) error {
+func collectCollision(dir, name string, project bool) error {
+	if !project {
+		return fmt.Errorf("%s already exists. Use --into with a new directory for the archive", dir)
+	}
 	return fmt.Errorf("%s already exists. If this is your earlier copy, run hbox collect %s inside it. "+
 		"Otherwise use --into with a new directory", dir, name)
 }
 
-func (gw gateway) collect(ctx context.Context, name string, box sandboxInfo, into string, overrides []string) error {
-	base := box.Labels["hbox-base"]
-	if base == "" {
-		return errors.New("no project was sent to this sandbox")
-	}
-	if !commitID.MatchString(base) {
+// A missing base is expected for --empty. A damaged Git launch must never
+// silently expand the transfer to ignored files and Git metadata.
+func (box sandboxInfo) validateCollection() error {
+	base, project := box.Labels["hbox-base"]
+	if !project {
+		_, local := box.Labels["hbox-project"]
+		_, dirty := box.Labels["hbox-dirty"]
+		if local || dirty {
+			return errors.New("missing sandbox base commit for project")
+		}
+	} else if !commitID.MatchString(base) {
 		return errors.New("invalid sandbox base commit")
 	}
 	if box.ID == "" {
 		return errors.New("missing sandbox ID")
 	}
+	return nil
+}
+
+func (gw gateway) collect(ctx context.Context, name string, box sandboxInfo, into string, overrides []string) error {
+	base, project := box.Labels["hbox-base"]
 	if into == "" {
 		outside, err := outsideRepository(ctx)
 		if err != nil {
@@ -528,14 +541,18 @@ func (gw gateway) collect(ctx context.Context, name string, box sandboxInfo, int
 		}
 		if outside {
 			into = name
+		} else if !project {
+			return fmt.Errorf("inside Git, use hbox collect %s --into NEW-DIR for work.tar", name)
 		}
 	}
 	var dir string
 	create := into != ""
+	var collision error
 	if create {
 		into = filepath.Clean(into)
+		collision = collectCollision(into, name, project)
 		if _, err := os.Lstat(into); err == nil {
-			return collectCollision(into, name)
+			return collision
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -545,6 +562,16 @@ func (gw gateway) collect(ctx context.Context, name string, box sandboxInfo, int
 			return err
 		}
 		defer func() { reportCleanup(os.RemoveAll(dir)) }()
+		if !project {
+			if err := gw.collectArchive(ctx, name, box.ID, dir); err != nil {
+				return err
+			}
+			if err := publishCollection(ctx, dir, into, collision); err != nil {
+				return err
+			}
+			fmt.Println("Saved archive:", filepath.Join(into, "work.tar"))
+			return nil
+		}
 	} else {
 		if err := execute(commandContext(ctx, "git", "cat-file", "-e", base+"^{commit}")); err != nil {
 			hint := "Try hbox collect " + name + " --into ./review with a new directory"
@@ -666,18 +693,7 @@ fi
 		if err := execute(checkout); err != nil {
 			return err
 		}
-		// os.Rename can replace an empty directory created after its last check.
-		// Publish without replacing the destination or moving inside it.
-		if err := execute(commandContext(ctx, "mv", "-nT", "--", dir, into)); err != nil {
-			if _, statErr := os.Lstat(into); statErr == nil {
-				return collectCollision(into, name)
-			}
-			return err
-		}
-		// GNU mv -n can report success when it skipped the move.
-		if _, err := os.Lstat(dir); err == nil {
-			return collectCollision(into, name)
-		} else if !errors.Is(err, os.ErrNotExist) {
+		if err := publishCollection(ctx, dir, into, collision); err != nil {
 			return err
 		}
 		fmt.Fprintln(os.Stderr, "Saved review copy in", into)
@@ -689,5 +705,23 @@ fi
 		gitPrefix = prefix + "git -C '" + strings.ReplaceAll(into, "'", "'\\''") + "'"
 	}
 	fmt.Printf("Review with: %s --no-replace-objects diff %s %s\n", gitPrefix, base, review)
+	return nil
+}
+
+func publishCollection(ctx context.Context, dir, into string, collision error) error {
+	// os.Rename can replace an empty directory created after its last check.
+	// Publish without replacing the destination or moving inside it.
+	if err := execute(commandContext(ctx, "mv", "-nT", "--", dir, into)); err != nil {
+		if _, statErr := os.Lstat(into); statErr == nil {
+			return collision
+		}
+		return err
+	}
+	// GNU mv -n can report success when it skipped the move.
+	if _, err := os.Lstat(dir); err == nil {
+		return collision
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return nil
 }

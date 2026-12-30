@@ -7,8 +7,14 @@ Request redacted evidence for unverified results. Treat failed processes
 as partial. On failure keep the sandbox and disk and report the name,
 blocker, test status and recovery steps.
 
-- A session started with `--empty` has no base. Stop and keep the sandbox
-  and disk. Even `collect --into` cannot recover its commits.
+Use the recorded launch to choose the procedure. Follow
+[Archive collection](#archive-collection) for a session started with
+`--empty`, even if the agent ran `git init` there. For a Git launch, use
+the uploaded base. If Git collection fails, keep the sandbox and report
+the error. Ask before extending recovery to other files.
+
+## Git collection
+
 - Collection preserves commits and snapshots pending edits, deletions and
   non-ignored new files. Disk versions win over staged ones. If the CLI
   warns about staged changes, report the warning and keep the sandbox
@@ -64,3 +70,24 @@ the commit SHA, so use the exact ref printed for each transfer.
   Otherwise run the diff command printed by `collect`. Review the changes
   from BASE to `refs/hbox/NAME/TIP` against the task even if HEAD moved.
   Recheck local status. Report the ref, test evidence, findings and gaps.
+
+## Archive collection
+
+- Check `hbox collect --help` for `work.tar`. If absent, keep the sandbox
+  and report that the launcher needs an upgrade for this transfer.
+- Confirm edits have stopped and the requested collection covers all of
+  `/sandbox/work`, including hidden and ignored files, Git metadata and
+  possible secrets. Ask if the scope is unclear. Inputs left in
+  `/sandbox/inputs` and artifacts elsewhere on the disk require separate
+  recovery within the authorized scope.
+- Outside Git, run `hbox collect NAME` to create `./NAME/work.tar`.
+  Inside Git, use `hbox collect NAME --into NEW_DIR` with an unused
+  directory. Keep the archive out of worktrees that may be uploaded.
+  Leave an existing destination untouched. Use a new directory for any
+  later collection.
+- Confirm that collection succeeded and the archive has mode `0600`.
+  Inspect its listing with `tar -tvf PATH/work.tar`. Treat member names,
+  links and contents as untrusted. Do not unpack or run archived code.
+  Compare the listing with the reported outputs and account for warnings
+  and omitted files. Report the archive path, test evidence and gaps.
+  Keep the sandbox and disk after review.
