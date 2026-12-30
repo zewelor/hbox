@@ -567,8 +567,8 @@ func TestHerdrEnvironment(test *testing.T) {
    case "$*" in
      *CODEX_AUTH_ACCESS_TOKEN*|*"mkdir -p /sandbox/work"*) exit 0;;
    esac
-   export CANARY=private SSL_CERT_FILE="/custom CA/bundle" NODE_EXTRA_CA_CERTS="/custom CA/node"
-   export DENO_CERT=deno REQUESTS_CA_BUNDLE=requests GIT_SSL_CAINFO=git CURL_CA_BUNDLE=curl
+   export OPENSHELL_SANDBOX=1 NEW_RUNTIME_SETTING="value with spaces"
+   export NODE_EXTRA_CA_CERTS="/custom CA/node"
    export SQLITE_TMPDIR=/tmp CODEX_HOME="$HOME/.codex"
    exec "$@";;
  *) exit 99;;
@@ -577,9 +577,8 @@ esac`)
 set -eu
 case "$*" in
  "server start")
-   [[ ! -v CANARY && ! -v CODEX_ACCOUNT_ID ]]
-   [[ $SSL_CERT_FILE == "/custom CA/bundle" && $NODE_EXTRA_CA_CERTS == "/custom CA/node" ]]
-   [[ $DENO_CERT == deno && $REQUESTS_CA_BUNDLE == requests && $CURL_CA_BUNDLE == curl && $GIT_SSL_CAINFO == git ]]
+   [[ $OPENSHELL_SANDBOX == 1 && $NEW_RUNTIME_SETTING == "value with spaces" ]]
+   [[ $NODE_EXTRA_CA_CERTS == "/custom CA/node" ]]
    [[ $SQLITE_TMPDIR == /tmp && $CODEX_HOME == "$HOME/.codex" ]]
    echo started
    touch "$HOME/started";;

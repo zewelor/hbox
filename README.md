@@ -163,11 +163,12 @@ existing sandboxes unchanged. Updating the plugin alone cannot change policy.
 | RubyGems | `/usr/local/bin/ruby` | `rubygems.org`, `index.rubygems.org` |
 | Go modules | `/usr/local/go/bin/go` | `proxy.golang.org`, `sum.golang.org` |
 
-hbox starts Herdr with the certificate authority (CA) environment provided
-by OpenShell. Newly started Herdr servers pass those values to both Codex
-and the separate Bash session. A running Herdr server keeps the environment
-it started with. If another client restarts Herdr first, it may lose those
-values. Reconnecting with hbox leaves live terminals alone.
+hbox starts Herdr with the environment of OpenShell `sandbox exec`. Codex
+and Bash inherit the sandbox's certificate authority (CA) settings, account
+ID and provider placeholders. Avoid printing the full environment in logs.
+A running Herdr server keeps its original environment. If another client
+starts Herdr first, CA settings may be missing. Reconnecting with hbox
+leaves live terminals alone.
 For TLS errors in an affected session, check the relevant CA
 variable in the failing terminal, such as `NODE_EXTRA_CA_CERTS` for npm,
 against its value in OpenShell `sandbox exec`. For an affected command, use
@@ -761,12 +762,11 @@ repository and sandbox. Check login, device selection, Bash signals and detach,
 reconnection, collection with and without commits, cancelled deletion and confirmed removal of the
 sandbox, disk and device.
 
-For Herdr startup changes, use a fresh disposable OpenShell sandbox. Start
-real Codex and a separate Bash, then compare their CA values with
-OpenShell `sandbox exec`. Check `NODE_EXTRA_CA_CERTS`, `DENO_CERT`,
-`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and
-`GIT_SSL_CAINFO`. Include a harmless extra test variable in the OpenShell
-process environment and confirm it is absent in both terminals.
+For Herdr startup changes, use a fresh disposable OpenShell sandbox.
+Pass a harmless extra variable with OpenShell `--env` on the `sandbox exec`
+that starts Herdr. In real Codex and a separate Bash, check that variable
+and the `OPENSHELL_SANDBOX` marker. Compare their CA settings with those
+from a separate OpenShell `sandbox exec`.
 Check `HOME`, `PATH`, `SHELL`, `CODEX_HOME` and
 `SQLITE_TMPDIR` against the image's runtime settings. From the terminals,
 verify npm, Python Requests, pip, uv and Go with TLS verification enabled.

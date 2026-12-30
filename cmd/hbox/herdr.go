@@ -73,18 +73,10 @@ type listedTerminal struct {
 
 func (gw gateway) terminals(ctx context.Context, name string, flags ...string) (map[string]listedTerminal, error) {
 	var list struct{ Terminals []listedTerminal }
-	// An implicit start by hc ls loses OpenShell's CA settings. Start explicitly
-	// without passing provider credentials to every terminal. A running core
-	// keeps its environment and terminals.
-	cmd := gw.remote(ctx, name, "bash", "-ec", `
-vars=()
-for key in HOME PATH SHELL CODEX_HOME SQLITE_TMPDIR \
-    NODE_EXTRA_CA_CERTS DENO_CERT SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO; do
-    if [[ -v $key ]]; then vars+=("$key=${!key}"); fi
-done
-env -i "${vars[@]}" hc server start >/dev/null
-exec "$@"
-`, "hbox", "hc", "ls", "--json")
+	// An implicit start by hc ls loses OpenShell's environment. An already
+	// running server keeps its environment and terminals.
+	cmd := gw.remote(ctx, name, "sh", "-c",
+		`hc server start >/dev/null && exec "$@"`, "hbox", "hc", "ls", "--json")
 	cmd.Args = append(cmd.Args, flags...)
 	if err := data(cmd, &list); err != nil {
 		return nil, err
