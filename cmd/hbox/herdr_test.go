@@ -612,3 +612,29 @@ esac`)
 		})
 	}
 }
+
+func TestPrepareAuthWithoutNode(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	tool(t, "node", "exit 127")
+	t.env["CODEX_AUTH_ACCESS_TOKEN"] = "openshell:resolve:fixture"
+	if out, err := t.command(".", "bash", "-eu", "-c", prepareAuth).CombinedOutput(); err != nil {
+		t.Fatalf("prepare-auth: %v: %s", err, out)
+	}
+	info, err := os.Stat(t.path(".codex/auth.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("auth.json permissions: %v", info.Mode())
+	}
+	if err := t.command(".", "jq", "-e", `
+		.auth_mode == "chatgpt" and
+		.tokens.account_id == env.CODEX_ACCOUNT_ID and
+		.tokens.access_token == env.CODEX_AUTH_ACCESS_TOKEN and
+		(.tokens.id_token | split(".") | length == 3) and
+		.tokens.refresh_token == "gateway-managed-refresh-token"
+	`, ".codex/auth.json").Run(); err != nil {
+		t.Fatalf("unexpected login file: %v", err)
+	}
+}

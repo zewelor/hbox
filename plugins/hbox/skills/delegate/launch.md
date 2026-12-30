@@ -34,7 +34,10 @@ covering the task, dependency installation and required checks. Pass
 `--variant NAME` and announce the choice and reason. Report a stale cache
 warning. If discovery fails or no variant fits, explain the gap before launch.
 For older launchers, use the [image table](https://github.com/zewelor/codex-images#codex-with-ssh-and-remote-control)
-and pass the matching trusted tag with `--image` if supported.
+and pass the matching trusted tag with `--image` if supported. Check
+`command -v skopeo` before using `--image` and stop if it is unavailable.
+On launchers whose spawn help shows `lean` as the default variant, omitting
+both options uses the pinned catalog entry for `lean`.
 
 For installs, native builds or reverse engineering, read
 [Dependencies](dependencies.md) before finalizing the image and planning access.

@@ -577,10 +577,11 @@ case "$2" in
 esac
 [[ "$2" == "$STAGE" ]]
 `+interrupt)
+			args := []string{"spawn", "demo", "--dirty"}
 			if tc.stage == "inspect" {
 				tool(t, "skopeo", interrupt)
+				args = append(args, "--image", "registry.example.org/team/codex:dev")
 			}
-			args := []string{"spawn", "demo", "--dirty"}
 			if tc.stage == "exec" {
 				args = []string{"collect", "demo"}
 			}
@@ -796,7 +797,6 @@ func localSession(test *testing.T) *fixture {
 func TestSpawnUnknownVariantBeforeSnapshot(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
-	cacheVariant(t)
 	put(t, "change", "dirty")
 	tool(t, "git", `exec /usr/bin/git "$@"`)
 	out, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "--variant", "missing")
@@ -808,7 +808,9 @@ func TestSpawnUnknownVariantBeforeSnapshot(test *testing.T) {
 func TestSpawnUnavailableCatalogBeforeClone(test *testing.T) {
 	test.Parallel()
 	t := setup(test)
-	t.env["HTTPS_PROXY"] = "http://127.0.0.1:65536"
+	if err := os.Remove(filepath.Join(t.env["XDG_CACHE_HOME"], "hbox", "images.json")); err != nil {
+		t.Fatal(err)
+	}
 	tool(t, "git", `if [[ "$1" == clone ]]; then exit 97; fi
 exec /usr/bin/git "$@"`)
 	_, msg := cli(t, "", 1, "spawn", "--variant", "full", "owner/repo", "demo")
@@ -1057,10 +1059,9 @@ func TestProjectName(test *testing.T) {
 func TestLocalVariant(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
-	digest := cacheVariant(t)
 	cli(t, "", 0, "--variant=full")
 	calls := read(t, t.home+"/calls")
-	contains(t, calls, "--from ghcr.io/zewelor/codex@"+digest+" --cpu")
+	contains(t, calls, "--from "+testFullImage+" --cpu")
 	excludes(t, calls, "skopeo")
 }
 

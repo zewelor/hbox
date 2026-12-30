@@ -21,8 +21,9 @@ const newSessionHelp = `New session options for hbox and hbox spawn:
                    Use -- before a prompt starting with a dash or matching a command.
   --dirty          Send the whole local Git worktree including non-ignored new files. Check files and history for secrets.
   --size SIZE      S (0.5 CPU, 1 GiB), M (1 CPU, 2 GiB, default), L (2 CPU, 8 GiB).
-  --variant NAME   Use a pinned image from hbox images. Cannot be combined with --image.
-  --image REF      Use a compatible registry image by tag or digest (default: ` + defaultImage + `).
+  --variant NAME   Use a pinned image from hbox images (default: ` + defaultVariant + `).
+  --image REF      Use a custom registry image by tag or digest. Requires skopeo.
+                   Choose one of --variant and --image.
 
 Uploads include the original history even when git replace hides commits locally.`
 
