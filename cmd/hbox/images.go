@@ -16,7 +16,10 @@ import (
 	"unicode"
 )
 
-const catalogURL = "https://github.com/zewelor/codex-images/releases/latest/download/images.json"
+const (
+	catalogURL     = "https://raw.githubusercontent.com/zewelor/codex-images/catalog/images.json"
+	defaultVariant = "lean"
+)
 
 type imageVariant struct {
 	Name        string `json:"name"`

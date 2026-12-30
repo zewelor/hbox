@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Run the actual CLI in a child so exec, stdin, exit codes and locks are observable.
@@ -108,6 +109,8 @@ test "$5 $6" = "--workspace default"
 
 const testGateway gateway = "dev-west"
 
+const testFullImage = "ghcr.io/zewelor/codex@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
 const managedBox = `{"id":"one","phase":"Ready","labels":{"managed-by":"hbox"}}`
 
 func setup(test *testing.T) *fixture {
@@ -140,8 +143,7 @@ case "$2" in
 esac`)
 	tool(t, "herdr-core", `if [[ "$*" == "machine ls" ]]; then echo '{"machines":[]}'; else exit 97; fi`)
 	tool(t, "sheprd", `echo '[{"active":true,"id":1}]'`)
-	tool(t, "skopeo", `[[ "$*" == "inspect --no-tags --format {{.Name}}@{{.Digest}} docker://ghcr.io/zewelor/codex:latest" ]]
-echo ghcr.io/zewelor/codex@sha256:`+strings.Repeat("a", 64))
+	cachePinnedVariant(t, testFullImage)
 	return t
 }
 
@@ -237,6 +239,7 @@ func TestArguments(test *testing.T) {
 	excludes(t, out, "--task", "--exec", "--detach")
 	out, _ = cli(t, "", 0, "spawn", "--help")
 	contains(t, out, "--empty", "PROMPT", "--image", "--variant NAME", "--size", "--input FILE", "/sandbox/inputs")
+	contains(t, out, "default: lean", "Requires skopeo.")
 	excludes(t, out, "--task", "--exec", "--detach")
 	out, _ = cli(t, "", 0, "images", "--help")
 	contains(t, out, "--refresh", "--json", "--variant")
@@ -411,9 +414,42 @@ func TestFailedCreate(test *testing.T) {
 	t := setup(test)
 	cli(t, "", 1, "spawn", "demo", "--empty")
 	calls := read(t, "calls")
-	contains(t, calls, "docker://ghcr.io/zewelor/codex:latest", "--from ghcr.io/zewelor/codex@sha256:"+strings.Repeat("a", 64), "sandbox create", "--env-from CODEX_ACCOUNT_ID")
+	contains(t, calls, "--from ghcr.io/zewelor/codex@sha256:"+strings.Repeat("a", 64)+" --cpu",
+		"sandbox create", "--env-from CODEX_ACCOUNT_ID")
 	contains(t, calls, "--cpu 1 --memory 2Gi")
-	excludes(t, calls, "sandbox exec", "machine add", "upload", t.env["CODEX_ACCOUNT_ID"])
+	excludes(t, calls, "skopeo", "sandbox exec", "machine add", "upload", t.env["CODEX_ACCOUNT_ID"])
+}
+
+func TestSpawnDefaultImageOffline(test *testing.T) {
+	test.Parallel()
+	for _, stale := range []bool{true, false} {
+		name := "cold cache"
+		if stale {
+			name = "stale cache"
+		}
+		test.Run(name, func(test *testing.T) {
+			t := setup(test)
+			path := filepath.Join(t.env["XDG_CACHE_HOME"], "hbox", "images.json")
+			if stale {
+				old := time.Now().Add(-25 * time.Hour)
+				if err := os.Chtimes(path, old, old); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			_, stderr := cli(t, "", 1, "spawn", "demo", "--empty")
+			calls := read(t, "calls")
+			excludes(t, calls, "skopeo")
+			if stale {
+				contains(t, stderr, "using cached images")
+				contains(t, calls, "sandbox create", "--from ghcr.io/zewelor/codex@sha256:"+strings.Repeat("a", 64)+" --cpu")
+			} else {
+				contains(t, stderr, "refresh image catalog")
+				excludes(t, calls, "sandbox create")
+			}
+		})
+	}
 }
 
 func TestSpawnSize(test *testing.T) {
@@ -431,13 +467,6 @@ func TestSpawnSize(test *testing.T) {
 	}
 }
 
-func cacheVariant(t *fixture) string {
-	t.Helper()
-	digest := "sha256:" + strings.Repeat("c", 64)
-	cachePinnedVariant(t, "ghcr.io/zewelor/codex@"+digest)
-	return digest
-}
-
 func cachePinnedVariant(t *fixture, image string) {
 	t.Helper()
 	// An out-of-range proxy port makes any catalog fetch fail before dialing.
@@ -451,7 +480,6 @@ func cachePinnedVariant(t *fixture, image string) {
 func TestImagesCLI(test *testing.T) {
 	test.Parallel()
 	t := setup(test)
-	cacheVariant(t)
 	tool(t, "git", "exit 97")
 	out, _ := cli(t, "", 0, "images")
 	check(t, out, "lean         Small tasks\nfull         Go builds\n")
@@ -474,7 +502,6 @@ func TestImagesCLI(test *testing.T) {
 func TestImagesWriteFailure(test *testing.T) {
 	test.Parallel()
 	t := setup(test)
-	cacheVariant(t)
 	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -495,13 +522,12 @@ func TestImagesWriteFailure(test *testing.T) {
 func TestSpawnVariant(test *testing.T) {
 	test.Parallel()
 	t := setup(test)
-	digest := cacheVariant(t)
 	_, stderr := cli(t, "", 1, "spawn", "--empty", "demo", "--variant", "missing")
 	contains(t, stderr, "unknown image variant", "missing", "--refresh")
 	excludes(t, read(t, "calls"), "sandbox create", "skopeo")
 	cli(t, "", 1, "spawn", "--empty", "demo", "--variant", "full")
 	calls := read(t, "calls")
-	contains(t, calls, "sandbox create", "--from ghcr.io/zewelor/codex@"+digest+" --cpu")
+	contains(t, calls, "sandbox create", "--from "+testFullImage+" --cpu")
 	excludes(t, calls, "skopeo")
 }
 
@@ -519,6 +545,9 @@ func TestSpawnVariantRepository(test *testing.T) {
 func TestSpawnImage(test *testing.T) {
 	test.Parallel()
 	t := setup(test)
+	if err := os.Remove(filepath.Join(t.env["XDG_CACHE_HOME"], "hbox", "images.json")); err != nil {
+		t.Fatal(err)
+	}
 	const image = "registry.example.org:5000/team/codex"
 	pinned := image + "@sha256:" + strings.Repeat("b", 64)
 	t.env["PINNED"] = pinned

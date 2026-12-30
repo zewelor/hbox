@@ -13,10 +13,13 @@ import (
 )
 
 type catalogTransport struct {
+	t            *testing.T
 	status, size int
 }
 
-func (c catalogTransport) RoundTrip(*http.Request) (*http.Response, error) {
+func (c catalogTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	check(c.t, req.Method, http.MethodGet)
+	check(c.t, req.URL.String(), "https://raw.githubusercontent.com/zewelor/codex-images/catalog/images.json")
 	return &http.Response{
 		StatusCode: c.status,
 		Body:       io.NopCloser(strings.NewReader(strings.Repeat("x", c.size))),
@@ -34,7 +37,7 @@ func TestFetchImages(t *testing.T) {
 		{200, 1 << 20, ""},
 		{200, 1<<20 + 1, "exceeds 1 MiB"},
 	} {
-		http.DefaultClient = &http.Client{Transport: catalogTransport{tc.status, tc.size}}
+		http.DefaultClient = &http.Client{Transport: catalogTransport{t: t, status: tc.status, size: tc.size}}
 		body, err := fetchImages(t.Context())
 		if tc.wantErr == "" {
 			if err != nil || len(body) != tc.size {

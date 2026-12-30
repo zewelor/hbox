@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Unmodified ai-openshell/openshell v0.1.12 helper. See prepare-auth.sh.LICENSE.
+// Adapted from the ai-openshell/openshell v0.1.12 helper. See prepare-auth.sh.LICENSE.
 //
 //go:embed prepare-auth.sh
 var prepareAuth string

@@ -358,27 +358,27 @@ hbox spawn --variant full demo
 Use `hbox images --json` for an array of names and descriptions.
 Pick the first variant that covers installation, the task and its checks.
 
-Both `images` and `--variant` fetch the latest GitHub Release's `images.json`
+New sessions use the `lean` variant by default. Launches using a variant and
+the `hbox images` command fetch the [image catalog](https://raw.githubusercontent.com/zewelor/codex-images/catalog/images.json)
 on first use and reuse it for 24 hours in `$XDG_CACHE_HOME/hbox/images.json`
 (default `~/.cache/hbox/images.json`). Automatic refresh failures warn on
 stderr and reuse a valid older copy. Run `hbox images --refresh` to require
 a successful download, for example after a new variant ships.
 
-`--variant` passes the full `image` reference from the catalog to OpenShell
-without a local registry lookup. Each reference includes its registry,
-repository and multi-platform digest. A tag may already point to a newer build.
-The gateway still needs access to the pinned image. If the catalog is
-unavailable or the variant is unknown, the launcher stops before creation.
+hbox passes each variant's full image reference to OpenShell. It includes
+the registry, repository and pinned multi-platform digest. The gateway needs
+access to that image. If no valid catalog is available or the variant is
+unknown, the launcher stops before creation.
+
 Choose one of `--variant` and `--image`. For a custom image use
 
 ```sh
 hbox spawn demo --size L --image registry.example.org/team/codex:go
 ```
 
-`--image` overrides `ghcr.io/zewelor/codex:latest` for this launch. Use a
-trusted registry image with the tools listed under [prerequisites](#1-check-the-prerequisites).
-With `--image` or the default image, hbox still resolves the tag or digest
-with skopeo before creating the sandbox.
+With `--image`, hbox uses local skopeo to resolve a tag or digest before
+creating the sandbox. Use a trusted registry image with the tools listed under
+[prerequisites](#1-check-the-prerequisites).
 Existing sandboxes keep their image and limits.
 
 ## Setup
@@ -387,12 +387,12 @@ Existing sandboxes keep their image and limits.
 
 | Component | Requirement |
 | --- | --- |
-| Desktop | Linux, Git, coreutils (including `stat`), skopeo, `herdr-core` and GNU `env`. Opening a device also requires Sheprd and OpenSSH. |
+| Desktop | Linux, Git, coreutils (including `stat`), `herdr-core` and GNU `env`. Custom images require skopeo. Opening a device also requires Sheprd and OpenSSH. |
 | OpenShell | Gateway and supervisor 0.1.15 or newer, matching CLI and exactly one registered gateway profile, active and using HTTPS with mutual TLS (mTLS) in workspace `default` |
 | Authentication | A `codex-chatgpt` provider with a separately authorized ChatGPT session and your account UUID |
-| Sandbox | Access to [the Codex image](https://github.com/users/zewelor/packages/container/package/codex) at `ghcr.io/zewelor/codex:latest` and support for the [sandbox policy](cmd/hbox/policy.yaml) |
+| Sandbox | Access to the selected registry image, such as a [Codex variant](https://github.com/users/zewelor/packages/container/package/codex), and support for the [sandbox policy](cmd/hbox/policy.yaml) |
 
-The sandbox image supplies Git, Bash, jq (for the result tab), Node.js (for login), Codex and Herdr
+The sandbox image supplies Git, Bash, jq (for login and the result tab), Codex and Herdr
 Core (`hc`). Archive collection requires `tar` in the image. Input transfers
 require `sha256sum` and GNU `mv` in the image.
 Optional name completion needs Zsh and GNU `timeout` on the desktop.
@@ -776,6 +776,6 @@ as the first contact after stopping Herdr. Verify an already running Herdr
 server keeps its environment. With Herdr stopped and edits finished, also
 check that collection succeeds without starting it.
 
-The [login helper](cmd/hbox/prepare-auth.sh) is distributed unchanged from
+The [login helper](cmd/hbox/prepare-auth.sh) uses jq in place of Node.js. It is adapted from
 [OpenShell](https://github.com/ai-openshell/openshell/blob/v0.1.12/scripts/agents/runtime/harnesses/codex/prepare-auth.sh)
 under the [Apache License 2.0](cmd/hbox/prepare-auth.sh.LICENSE).

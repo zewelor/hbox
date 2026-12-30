@@ -19,8 +19,6 @@ import (
 //go:embed policy.yaml
 var policy []byte
 
-const defaultImage = "ghcr.io/zewelor/codex:latest"
-
 type spawnOptions struct {
 	repo, image, variant, size, prompt string
 	inputs                             []string
@@ -281,9 +279,9 @@ func checkLocalStatus(ctx context.Context) bool {
 func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sandboxInfo, error) {
 	var box sandboxInfo
 	var image string
-	if opts.variant != "" {
+	if opts.image == "" {
 		var err error
-		image, err = variantImage(ctx, opts.variant)
+		image, err = variantImage(ctx, cmp.Or(opts.variant, defaultVariant))
 		if err != nil {
 			return box, err
 		}
@@ -405,10 +403,9 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 	if err != nil {
 		return box, err
 	}
-	if opts.variant == "" {
-		ref := cmp.Or(opts.image, defaultImage)
+	if opts.image != "" {
 		image, err = output(commandContext(ctx, "skopeo", "inspect", "--no-tags",
-			"--format", "{{.Name}}@{{.Digest}}", "docker://"+ref))
+			"--format", "{{.Name}}@{{.Digest}}", "docker://"+opts.image))
 		if err != nil {
 			return box, err
 		}
