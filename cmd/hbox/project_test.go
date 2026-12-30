@@ -785,6 +785,29 @@ func localSession(test *testing.T) *fixture {
 	return t
 }
 
+func TestSpawnUnknownVariantBeforeSnapshot(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	cacheVariant(t)
+	put(t, "change", "dirty")
+	tool(t, "git", `exec /usr/bin/git "$@"`)
+	out, msg := cli(t, "", 1, "spawn", "--dirty", "demo", "--variant", "missing")
+	contains(t, msg, "unknown image variant")
+	excludes(t, out, "Sending", "Git bundle:")
+	excludes(t, read(t, t.home+"/calls"), "git update-ref", "git bundle create", "sandbox create", "skopeo")
+}
+
+func TestSpawnUnavailableCatalogBeforeClone(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	t.env["HTTPS_PROXY"] = "http://127.0.0.1:65536"
+	tool(t, "git", `if [[ "$1" == clone ]]; then exit 97; fi
+exec /usr/bin/git "$@"`)
+	_, msg := cli(t, "", 1, "spawn", "--variant", "full", "owner/repo", "demo")
+	contains(t, msg, "refresh image catalog")
+	excludes(t, read(t, "calls"), "git clone", "sandbox create", "skopeo")
+}
+
 func TestSpawnUpstream(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
@@ -846,7 +869,7 @@ func TestCollectOtherWorktrees(test *testing.T) {
 
 func TestInitialPrompt(test *testing.T) {
 	test.Parallel()
-	for _, args := range [][]string{{"popraw"}, {"--", "status"}, {"--", "-m"}} {
+	for _, args := range [][]string{{"popraw"}, {"--", "status"}, {"--", "images"}, {"--", "-m"}} {
 		t := localSession(test)
 		cli(t, "", 0, args...)
 		checkMessage(t, args[len(args)-1])
@@ -1023,6 +1046,16 @@ func TestProjectName(test *testing.T) {
 	}
 }
 
+func TestLocalVariant(test *testing.T) {
+	test.Parallel()
+	t := localSession(test)
+	digest := cacheVariant(t)
+	cli(t, "", 0, "--variant=full")
+	calls := read(t, t.home+"/calls")
+	contains(t, calls, "--from ghcr.io/zewelor/codex@"+digest+" --cpu")
+	excludes(t, calls, "skopeo")
+}
+
 func TestLocalPromptOptions(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
@@ -1046,7 +1079,7 @@ func TestLocalPromptOptions(test *testing.T) {
 	contains(t, out, "codex finished (exit 0)", "shell missing")
 	put(t, home+"/calls", "")
 	for _, args := range [][]string{
-		{"--dirty"}, {task}, {"--size", "S"}, {"--image", image},
+		{"--dirty"}, {task}, {"--size", "S"}, {"--image", image}, {"--variant", "full"},
 	} {
 		_, stderr := cli(t, "", 1, args...)
 		contains(t, stderr, "new session", "demo")

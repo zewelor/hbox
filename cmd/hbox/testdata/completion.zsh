@@ -44,9 +44,9 @@ check_prefixes() {
   done
 }
 
-check_prefixes '' spawn collect list attach shell status destroy
+check_prefixes '' spawn collect list images attach shell status destroy
 check s s
-start_flags=(dirty size image help)
+start_flags=(dirty size image variant help)
 check_prefixes '--' $start_flags
 check_prefixes 'spawn --' $start_flags empty input
 check 'spawn --input one --inp' 'spawn --input one --input'
@@ -60,6 +60,9 @@ check 'spawn --input one --inp' 'spawn --input one --input'
   check 'spawn --input rep' 'spawn --input report.txt'
   (( failures == 0 ))
 )
+check_prefixes 'images --' refresh json help
+check_prefixes 'images --refresh --' json help
+check_prefixes 'images --json --' refresh help
 check_prefixes 'list --' names help
 check_prefixes 'list --names --' help
 check_prefixes 'collect --' into help
@@ -67,7 +70,7 @@ check_prefixes 'collect demo --' into help
 for cmd in attach shell status destroy; do
   check_prefixes "$cmd --" help
 done
-for before in '' 'spawn ' 'collect ' 'list '; do
+for before in '' 'spawn ' 'collect ' 'list ' 'images '; do
   check "${before}-- --he" "${before}-- --he"
 done
 (( failures == 0 ))

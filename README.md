@@ -285,7 +285,7 @@ history. Use `hbox -- "status"` for a prompt matching a command name.
 For a leading dash, use `hbox -- "-leading prompt"` or
 `hbox spawn demo -- "-leading prompt"`.
 
-The prompt, `--dirty`, `--input`, `--size` and `--image` apply only to new sessions.
+The prompt, `--dirty`, `--input`, `--size`, `--variant` and `--image` apply only to new sessions.
 If a worktree session already exists, use bare `hbox` to return or
 `hbox spawn NEW-NAME "PROMPT"` for a separate session. Start named sessions
 one at a time because hbox locks local updates. Once launched, the remote
@@ -324,13 +324,40 @@ case-insensitive.
 | M (default) | 1 | 2 GiB |
 | L | 2 | 8 GiB |
 
+Check that `hbox --help` lists `images` first. Older versions can treat
+`images` as a prompt and start a session. Use `hbox -- images` for that prompt.
+
+```sh
+hbox images
+hbox spawn --variant full demo
+```
+
+`hbox images` works outside a project and without a gateway. It lists
+[Codex variants](https://github.com/zewelor/codex-images) in preference order.
+Use `hbox images --json` for an array of names and descriptions.
+Pick the first variant that covers installation, the task and its checks.
+
+Both `images` and `--variant` fetch the latest GitHub Release's `images.json`
+on first use and reuse it for 24 hours in `$XDG_CACHE_HOME/hbox/images.json`
+(default `~/.cache/hbox/images.json`). Automatic refresh failures warn on
+stderr and reuse a valid older copy. Run `hbox images --refresh` to require
+a successful download, for example after a new variant ships.
+
+`--variant` passes the full `image` reference from the catalog to OpenShell
+without a local registry lookup. Each reference includes its registry,
+repository and multi-platform digest. A tag may already point to a newer build.
+The gateway still needs access to the pinned image. If the catalog is
+unavailable or the variant is unknown, the launcher stops before creation.
+Choose one of `--variant` and `--image`. For a custom image use
+
 ```sh
 hbox spawn demo --size L --image registry.example.org/team/codex:go
 ```
 
 `--image` overrides `ghcr.io/zewelor/codex:latest` for this launch. Use a
 trusted registry image with the tools listed under [prerequisites](#1-check-the-prerequisites).
-hbox resolves the tag or digest with skopeo before creating the sandbox.
+With `--image` or the default image, hbox still resolves the tag or digest
+with skopeo before creating the sandbox.
 Existing sandboxes keep their image and limits.
 
 ## Setup
@@ -567,6 +594,7 @@ Sandboxes started with `--empty` have no base commit and cannot use `collect`.
 | Command | Purpose |
 | --- | --- |
 | `hbox [options] [PROMPT]` | Start or return to the local worktree session. Use options and a prompt only on first launch. |
+| `hbox images [--refresh] [--json]` | [List image variants](#choose-the-sandbox-size-and-image) for a new session. |
 | `hbox spawn [options] [name [PROMPT]]` | Send HEAD or use `--dirty` for a local snapshot. Repeat [`--input FILE`](#send-input-files) for extra files. See `hbox spawn --help` for size and image options. |
 | `hbox spawn [options] repo [name [PROMPT]]` | Start from GitHub shorthand, HTTPS or SSH. |
 | `hbox spawn [options] --empty [name [PROMPT]]` | Start without uploading a project. Supply a name outside a Git checkout. |
@@ -651,7 +679,7 @@ go test ./cmd/hbox -run '^TestCollectDisk$' -count=1 -rapid.seed=SEED
 ```
 
 The Zsh test runs Tab in a real line editor without executing the buffer.
-It checks every unique prefix of the seven subcommands. This small, finite
+It checks every unique prefix of the subcommands. This small, finite
 set is cheaper to enumerate than to sample randomly. Update the list in
 [`completion.zsh`](cmd/hbox/testdata/completion.zsh) when adding commands.
 

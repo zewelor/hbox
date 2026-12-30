@@ -22,10 +22,10 @@ var policy []byte
 const defaultImage = "ghcr.io/zewelor/codex:latest"
 
 type spawnOptions struct {
-	repo, image, size, prompt string
-	inputs                    []string
-	root, key, gitDir         string
-	empty, dirty              bool
+	repo, image, variant, size, prompt string
+	inputs                             []string
+	root, key, gitDir                  string
+	empty, dirty                       bool
 }
 
 var sizes = map[string]struct{ cpu, memory string }{
@@ -280,6 +280,14 @@ func checkLocalStatus(ctx context.Context) bool {
 
 func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sandboxInfo, error) {
 	var box sandboxInfo
+	var image string
+	if opts.variant != "" {
+		var err error
+		image, err = variantImage(ctx, opts.variant)
+		if err != nil {
+			return box, err
+		}
+	}
 	changed := !opts.empty && opts.repo == "" && checkLocalStatus(ctx)
 	tmp, err := os.MkdirTemp(opts.gitDir, "hbox-*")
 	if err != nil {
@@ -397,11 +405,13 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 	if err != nil {
 		return box, err
 	}
-	ref := cmp.Or(opts.image, defaultImage)
-	image, err := output(commandContext(ctx, "skopeo", "inspect", "--no-tags",
-		"--format", "{{.Name}}@{{.Digest}}", "docker://"+ref))
-	if err != nil {
-		return box, err
+	if opts.variant == "" {
+		ref := cmp.Or(opts.image, defaultImage)
+		image, err = output(commandContext(ctx, "skopeo", "inspect", "--no-tags",
+			"--format", "{{.Name}}@{{.Digest}}", "docker://"+ref))
+		if err != nil {
+			return box, err
+		}
 	}
 	path := filepath.Join(tmp, "policy.yaml")
 	if err := os.WriteFile(path, policy, 0600); err != nil {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -114,6 +115,7 @@ func setup(test *testing.T) *fixture {
 	home := test.TempDir()
 	t := &fixture{T: test, home: home, dir: home, env: map[string]string{
 		"HOME":                       home,
+		"XDG_CACHE_HOME":             home + "/cache",
 		"XDG_STATE_HOME":             home + "/state",
 		"XDG_CONFIG_HOME":            home + "/config",
 		"PATH":                       home + ":/usr/bin:/bin",
@@ -207,6 +209,10 @@ func TestArguments(test *testing.T) {
 	}
 	for _, args := range [][]string{
 		{""}, {"  "}, {"one", "two"}, {"--", "one", "two"},
+		{"--variant"}, {"--variant= "}, {"--variant", "full", "--variant=full"},
+		{"--image", "custom", "--variant", "full"}, {"spawn", "--variant=full", "--image=custom"},
+		{"attach", "demo", "--variant", "full"}, {"images", "demo"}, {"images", "--names"},
+		{"images", "--json=yes"}, {"spawn", "--refresh"}, {"--json"},
 		{"spawn", "demo", " "}, {"spawn", "demo", "first", "second"},
 		{"spawn", "org/repo", "demo", "first", "second"}, {"attach", "demo", "prompt"},
 	} {
@@ -227,11 +233,13 @@ func TestArguments(test *testing.T) {
 	cli(t, "", 2, "attach", "demo", "--image", "example.org/codex")
 	cli(t, "", 2, "list", "demo")
 	out, _ := cli(t, "", 0, "--help")
-	contains(t, out, "exactly one", "mTLS", "openshell gateway select", "PROMPT", "--image", "--size")
+	contains(t, out, "exactly one", "mTLS", "openshell gateway select", "PROMPT", "--image", "--variant NAME", "--size")
 	excludes(t, out, "--task", "--exec", "--detach")
 	out, _ = cli(t, "", 0, "spawn", "--help")
-	contains(t, out, "--empty", "PROMPT", "--image", "--size", "--input FILE", "/sandbox/inputs")
+	contains(t, out, "--empty", "PROMPT", "--image", "--variant NAME", "--size", "--input FILE", "/sandbox/inputs")
 	excludes(t, out, "--task", "--exec", "--detach")
+	out, _ = cli(t, "", 0, "images", "--help")
+	contains(t, out, "--refresh", "--json", "--variant")
 	for _, action := range []string{"collect", "destroy"} {
 		out, _ = cli(t, "", 0, action, "--help")
 		contains(t, out, "[name]", "worktree")
@@ -421,6 +429,91 @@ func TestSpawnSize(test *testing.T) {
 			contains(t, read(t, "calls"), "sandbox create", tc.limits)
 		})
 	}
+}
+
+func cacheVariant(t *fixture) string {
+	t.Helper()
+	digest := "sha256:" + strings.Repeat("c", 64)
+	cachePinnedVariant(t, "ghcr.io/zewelor/codex@"+digest)
+	return digest
+}
+
+func cachePinnedVariant(t *fixture, image string) {
+	t.Helper()
+	// An out-of-range proxy port makes any catalog fetch fail before dialing.
+	t.env["HTTPS_PROXY"] = "http://127.0.0.1:65536"
+	put(t, t.env["XDG_CACHE_HOME"]+"/hbox/images.json", `[
+		{"name":"lean","description":"Small tasks","image":"ghcr.io/zewelor/codex@sha256:`+strings.Repeat("a", 64)+`"},
+		{"name":"full","description":"Go builds","image":"`+image+`"}
+	]`)
+}
+
+func TestImagesCLI(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	cacheVariant(t)
+	tool(t, "git", "exit 97")
+	out, _ := cli(t, "", 0, "images")
+	check(t, out, "lean         Small tasks\nfull         Go builds\n")
+	out, _ = cli(t, "", 0, "images", "--json")
+	var images []map[string]string
+	if err := json.Unmarshal([]byte(out), &images); err != nil {
+		t.Fatal(err)
+	}
+	if len(images) != 2 ||
+		!maps.Equal(images[0], map[string]string{"name": "lean", "description": "Small tasks"}) ||
+		!maps.Equal(images[1], map[string]string{"name": "full", "description": "Go builds"}) {
+		t.Fatalf("unexpected images: %s", out)
+	}
+	out, stderr := cli(t, "", 1, "images", "--refresh", "--json")
+	check(t, out, "")
+	contains(t, stderr, "refresh image catalog")
+	check(t, read(t, "calls"), "")
+}
+
+func TestImagesWriteFailure(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	cacheVariant(t)
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { reportCleanup(full.Close()) }()
+	for _, args := range [][]string{{"images"}, {"images", "--json"}} {
+		cmd := cliCommand(t, args...)
+		cmd.Stdout = full
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
+			t.Fatalf("%v: want exit 1 on write failure, got %v", args, err)
+		}
+		contains(t, stderr.String(), "no space left on device")
+	}
+}
+
+func TestSpawnVariant(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	digest := cacheVariant(t)
+	_, stderr := cli(t, "", 1, "spawn", "--empty", "demo", "--variant", "missing")
+	contains(t, stderr, "unknown image variant", "missing", "--refresh")
+	excludes(t, read(t, "calls"), "sandbox create", "skopeo")
+	cli(t, "", 1, "spawn", "--empty", "demo", "--variant", "full")
+	calls := read(t, "calls")
+	contains(t, calls, "sandbox create", "--from ghcr.io/zewelor/codex@"+digest+" --cpu")
+	excludes(t, calls, "skopeo")
+}
+
+func TestSpawnVariantRepository(test *testing.T) {
+	test.Parallel()
+	t := setup(test)
+	pinned := "ghcr.io/other-team/go-tools@sha256:" + strings.Repeat("d", 64)
+	cachePinnedVariant(t, pinned)
+	cli(t, "", 1, "spawn", "--empty", "demo", "--variant", "full")
+	calls := read(t, "calls")
+	contains(t, calls, "sandbox create", "--from "+pinned+" --cpu")
+	excludes(t, calls, "skopeo")
 }
 
 func TestSpawnImage(test *testing.T) {

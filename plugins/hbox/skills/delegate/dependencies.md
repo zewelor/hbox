@@ -3,19 +3,10 @@
 ## Before launch
 
 Use the project's documented workflow and locked versions. Prefer tools already
-in the image and cached packages. For a new session, respect a requested image.
-Otherwise, if `hbox spawn --help` supports `--image`, choose the smallest suitable
-[Codex image](https://github.com/zewelor/codex-images) and announce the choice.
-
-- The default includes Python, pip, uv, Node and npm.
-- `ghcr.io/zewelor/codex:latest-full` adds Go, native build tools, Cairo, Fontconfig, a JDK,
-  the Docker CLI, Compose and Buildx. The image provides no daemon.
-  These images do not bundle Ruby. For Bundler, verify a compatible image
-  with Ruby before launch. Also check for a Rust toolchain if needed.
-- `ghcr.io/zewelor/codex:latest-rea` includes REA, Ghidra, JADX, Binwalk,
-  esptool and `rea-python` with pyelftools, Construct, Kaitai Struct, Capstone,
-  Scapy and Bleak. Prefer offline analysis. Keep samples and captures local
-  to the authorized environment. Never upload them to lookup services.
+in the image and cached packages. For Bundler, verify a compatible Ruby
+runtime before launch. Check for a Rust toolchain if needed. Prefer offline
+analysis. Keep samples and captures local to the authorized environment.
+Never upload them to lookup services.
 
 Check actual tools and versions in the sandbox. A missing runtime, native
 library or device needs separate handling. Never replace a running session.

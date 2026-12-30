@@ -21,6 +21,7 @@ const newSessionHelp = `New session options for hbox and hbox spawn:
                    Use -- before a prompt starting with a dash or matching a command.
   --dirty          Send the whole local Git worktree including non-ignored new files. Check files and history for secrets.
   --size SIZE      S (0.5 CPU, 1 GiB), M (1 CPU, 2 GiB, default), L (2 CPU, 8 GiB).
+  --variant NAME   Use a pinned image from hbox images. Cannot be combined with --image.
   --image REF      Use a compatible registry image by tag or digest (default: ` + defaultImage + `).
 
 Uploads include the original history even when git replace hides commits locally.`
@@ -33,6 +34,7 @@ history is sent, including deleted files. Staged, unstaged and untracked changes
 
 ` + newSessionHelp + `
 
+  images [--refresh] [--json]        List available image variants
   list [--names]                     List managed sandboxes
   spawn [options] [--empty | repo] [name [PROMPT]]
                                      Start a separate interactive session
@@ -43,7 +45,7 @@ history is sent, including deleted files. Staged, unstaged and untracked changes
   destroy [name]                     Confirm by name to delete sandbox, device and disk
 
 Omit the name for collect or destroy when this worktree has one session.
-Requires exactly one registered OpenShell gateway with HTTPS and mTLS.
+Sandbox commands require exactly one registered OpenShell gateway with HTTPS and mTLS.
 Activate it with openshell gateway select NAME. hbox ignores gateway overrides.
 New sessions trust /sandbox/work inside the sandbox and try to open Sheprd.
 Only trust projects you are willing to run. Use hbox status NAME to check the session.
@@ -105,12 +107,12 @@ func run(args []string) error {
 	var action string
 	if len(args) > 0 {
 		switch args[0] {
-		case "list", "spawn", "collect", "attach", "shell", "status", "destroy":
+		case "images", "list", "spawn", "collect", "attach", "shell", "status", "destroy":
 			action, args = args[0], args[1:]
 		}
 	}
 	canStart := action == "" || action == "spawn"
-	var names, hasName, end bool
+	var names, refresh, asJSON, hasName, end bool
 	var name, into string
 	var spawn spawnOptions
 	for i := 0; i < len(args); i++ {
@@ -167,12 +169,22 @@ copy or choose a new directory with --into.
 				fmt.Println(`usage: hbox destroy [name]
 
 Omit name for this worktree's only session. Type its name to confirm deletion.`)
+			case "images":
+				fmt.Println(`usage: hbox images [--refresh] [--json]
+
+List sandbox images for hbox --variant NAME or hbox spawn --variant NAME.
+--refresh  Fetch the latest catalog even if a cached copy exists.
+--json     Print variant names and descriptions as a JSON array.`)
 			case "list":
 				fmt.Println("usage: hbox list [-h] [--names]")
 			default:
 				fmt.Printf("usage: hbox %s [-h] name\n", action)
 			}
 			return nil
+		case !end && action == "images" && arg == "--refresh":
+			refresh = true
+		case !end && action == "images" && arg == "--json":
+			asJSON = true
 		case !end && action == "list" && option(arg, "--names"):
 			names = true
 		case !end && action == "spawn" && option(arg, "--empty"):
@@ -181,6 +193,8 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			spawn.inputs = append(spawn.inputs, value(""))
 		case !end && canStart && arg == "--dirty":
 			spawn.dirty = true
+		case !end && canStart && flag == "--variant":
+			spawn.variant = value(spawn.variant)
 		case !end && canStart && flag == "--image":
 			spawn.image = value(spawn.image)
 		case !end && canStart && flag == "--size":
@@ -206,12 +220,15 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			if spawn.repo == "" {
 				usageError("expected owner/repo, https://host/path or git@host:path")
 			}
-		case action == "list" || hasName:
+		case action == "list" || action == "images" || hasName:
 			usageError("unexpected argument: " + arg)
 		default:
 			name = arg
 			hasName = true
 		}
+	}
+	if action == "images" {
+		return listImages(context.Background(), refresh, asJSON)
 	}
 	if action == "list" {
 		gw, err := activeGateway()
@@ -223,6 +240,9 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			cmd.Args = append(cmd.Args, "--names")
 		}
 		return execute(cmd)
+	}
+	if spawn.variant != "" && spawn.image != "" {
+		usageError("--variant cannot be combined with --image")
 	}
 	if spawn.dirty && (spawn.empty || spawn.repo != "") {
 		usageError("--dirty requires a local project")
@@ -287,7 +307,7 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 		case action == "" && spawn.dirty:
 			return fmt.Errorf("%s already exists. Nothing uploaded. Run hbox to return or hbox spawn NEW-NAME --dirty for a new session", match)
 		case action == "" && len(args) > 0:
-			return fmt.Errorf("%s already exists. A prompt, --size and --image require a new session. "+
+			return fmt.Errorf("%s already exists. A prompt, --size, --variant and --image require a new session. "+
 				"Run hbox to return or hbox spawn NEW-NAME to start another", match)
 		default:
 			name = match

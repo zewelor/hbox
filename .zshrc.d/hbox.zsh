@@ -6,13 +6,15 @@ _hbox() {
     '--help[Show usage]'
     '(--empty)--dirty[Include changes and non-ignored new files from the entire Git worktree]'
     '--size=[Select CPU and RAM limits]:size:(S M L)'
-    '--image=[Use a compatible sandbox image]:registry image'
+    '(--image)--variant=[Use a pinned image from hbox images]:variant name'
+    '(--variant)--image=[Use a compatible sandbox image]:registry image'
   )
   if (( CURRENT == 2 )) || [[ $words[2] == -* ]]; then
     subcommands=(
       'spawn:Start another sandbox from local HEAD, a repository or --empty'
       'collect:Import commits (name optional for one worktree session)'
       'list:List managed sandboxes'
+      'images:List available sandbox image variants'
       'attach:View the live terminal or saved output in Sheprd'
       'shell:Attach to persistent Bash'
       'status:Show sandbox and terminal state'
@@ -24,6 +26,13 @@ _hbox() {
         [[ -n $PREFIX ]] && return 0
     fi
     _arguments -S "${start_opts[@]}"
+  elif [[ $words[2] == images ]]; then
+    shift words
+    (( CURRENT-- ))
+    _arguments -S \
+      '--refresh[Fetch the latest image catalog]' \
+      '--json[Print names and descriptions as JSON]' \
+      '--help[Show usage]'
   elif [[ $words[2] == spawn ]]; then
     shift words
     (( CURRENT-- ))
