@@ -21,7 +21,9 @@ Use the local Herdr commands below with the saved sandbox name.
   On `not_started` or uncertain delivery, read before
   deciding what happened. Do not retry blindly.
 
-If the local connection is unavailable, open `hbox shell NAME` and run
-`hc read codex --lines 200` inside. Detach with Ctrl+backslash.
-`hbox attach NAME` shows the live terminal or saved output and exit status
-in Sheprd. It never starts Codex or resends the task.
+If the local machine registration is missing, `hbox shell NAME` can restore it
+and open persistent Bash. Run `hc read codex --lines 200` inside and detach
+with Ctrl+backslash. Both commands require a working connection.
+`hbox attach NAME` shows the live terminal or available output and exit status
+in the current terminal. Older output can be missing after Codex exits.
+It never starts Codex or resends the task.

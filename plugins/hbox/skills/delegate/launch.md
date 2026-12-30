@@ -1,8 +1,8 @@
 # Start a new task
 
 For a new task, use only trusted projects. Git status can run configured
-clean filters. Check `command -v herdr-core` before upload. If missing,
-stop and point to setup.
+clean filters. Check `command -v herdr-core` and `command -v ssh` before upload.
+If either is missing, stop and point to setup.
 
 Record the worktree root and HEAD commit. Inspect
 `git --no-optional-locks -c core.fsmonitor=false status --short --branch --untracked-files=all`.
@@ -121,7 +121,7 @@ Launch named sessions sequentially because hbox locks local updates.
 Remote tasks can run in parallel.
 
 Record and share the uploaded base SHA (printed snapshot if created,
-otherwise launch HEAD). Every start tries to open Herdr in Sheprd. If the
-remote launch succeeds but the GUI fails, hbox warns and exits 0. Report
-the warning and the printed status and attach commands. Monitor the same
-session. Never relaunch because the window failed to open.
+otherwise launch HEAD). Spawn returns after starting interactive Codex
+in the background. Report warnings and share `hbox attach NAME` for
+interactive access. If the connection drops, inspect the same session.
+Never repeat the launch.

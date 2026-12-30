@@ -11,18 +11,18 @@ _hbox() {
   )
   if (( CURRENT == 2 )) || [[ $words[2] == -* ]]; then
     subcommands=(
-      'spawn:Start another sandbox from local HEAD, a repository or --empty'
+      'spawn:Start Codex in the background'
       'collect:Import commits (name optional for one worktree session)'
       'list:List managed sandboxes'
       'images:List available sandbox image variants'
-      'attach:View the live terminal or saved output in Sheprd'
-      'shell:Attach to persistent Bash'
+      'attach:Attach here or show saved Codex output'
+      'shell:Start or return to persistent Bash'
       'status:Show sandbox and terminal state'
       'destroy:Confirm deletion by name (name optional for one worktree session)'
     )
     if (( CURRENT == 2 )); then
       # Let _arguments add flags on empty input, but keep a successful command match.
-      _describe 'hbox starts or returns to this worktree in Sheprd' subcommands &&
+      _describe 'hbox starts or returns to this worktree in this terminal' subcommands &&
         [[ -n $PREFIX ]] && return 0
     fi
     _arguments -S "${start_opts[@]}"

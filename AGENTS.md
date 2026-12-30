@@ -33,8 +33,7 @@ transitions or concurrency. Record the decision, expected benefit and cost.
 
 Use Rapid when realistic inputs or operation sequences are too numerous to
 enumerate and you can check a property independently of the implementation.
-For stateful tests, check observable results after each step, as
-`TestDeviceLifecycle` does in [device_test.go](cmd/hbox/device_test.go).
+For stateful tests, check observable results after each step.
 Prefer explicit cases for known regressions and exhaustive checks for small
 sets such as Zsh completion prefixes.
 

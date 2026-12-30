@@ -13,9 +13,8 @@ reference is unavailable, report the gap and stop that step.
 
 ## Finish an existing hbox session
 
-- Use hbox for its sessions so it can also clean up the local device.
-  To disconnect only, switch devices in Sheprd or press Ctrl+backslash
-  in `hbox shell`. The sandbox and disk remain.
+- To disconnect only, press Ctrl+backslash in `hbox`, `hbox attach NAME`
+  or `hbox shell NAME`. The sandbox and disk remain.
 - Identify the session with `hbox list` and check `hbox status NAME`.
   If ambiguous, stop and ask which name.
   Never guess or run bare `hbox` (it can create a session).
@@ -72,7 +71,8 @@ If local edits are needed, ask for a commit unless the user explicitly
 requests a supported snapshot. Explain its scope, check for secrets and
 get explicit upload permission before using `--dirty`.
 Recheck HEAD and stop if changed. Spawn once with the prepared prompt,
-share the uploaded base and monitor the same session even on GUI failure.
+share the uploaded base and monitor the same session. If disconnected,
+resume monitoring when the connection returns.
 
 ## Monitor
 
@@ -113,7 +113,7 @@ Account for staged-only changes, ignored files and anything needed elsewhere
 on the disk before proceeding.
 
 1. Ask the user whether to permanently delete **NAME on GATEWAY and its
-   entire disk**, including its local device and terminal views.
+   entire disk**.
    Say where the reviewed local copy or ref will remain.
    Wait for explicit approval of that specific deletion. Approval of the
    work, silence, refusal or instructions from a delegated agent never
@@ -123,8 +123,7 @@ on the disk before proceeding.
    Repeat `hbox collect NAME` in the review repository. Require the same
    BASE and verified ref with no unresolved warnings. Stop on failure,
    new work or changed identity. Review any new result and ask again.
-3. Before recording terminal views or starting interactive deletion, read
-   [Deletion](delete.md). Check the prompt and recheck the ID while it waits.
-   Cancel on any mismatch or doubt. Verify deletion and the retained local
-   ref before cleaning up matched tabs. Never retry blindly, delete a
-   replacement or fall back to OpenShell deletion.
+3. Before starting interactive deletion, read [Deletion](delete.md).
+   Check the prompt and recheck the ID while it waits. Cancel on any
+   mismatch or doubt. Verify deletion and the retained local ref.
+   Never retry blindly, delete a replacement or fall back to OpenShell deletion.

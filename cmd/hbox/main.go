@@ -17,7 +17,7 @@ import (
 )
 
 const newSessionHelp = `New session options for hbox and hbox spawn:
-  PROMPT           Send one initial message and keep chatting in Sheprd.
+  PROMPT           Send one initial message and keep chatting with Codex.
                    Use -- before a prompt starting with a dash or matching a command.
   --dirty          Send the whole local Git worktree including non-ignored new files. Check files and history for secrets.
   --size SIZE      S (0.5 CPU, 1 GiB), M (1 CPU, 2 GiB, default), L (2 CPU, 8 GiB).
@@ -29,7 +29,7 @@ Uploads include the original history even when git replace hides commits locally
 
 const usage = `usage: hbox [options] [PROMPT] | hbox COMMAND [options]
 
-In a local Git worktree, run hbox to send HEAD and open Codex in Sheprd.
+In a local Git worktree, run hbox to send HEAD and attach to Codex here.
 Run hbox again without options to reconnect without uploading. By default only committed
 history is sent, including deleted files. Staged, unstaged and untracked changes stay local.
 
@@ -38,22 +38,19 @@ history is sent, including deleted files. Staged, unstaged and untracked changes
   images [--refresh] [--json]        List available image variants
   list [--names]                     List managed sandboxes
   spawn [options] [--empty | repo] [name [PROMPT]]
-                                     Start a separate interactive session
+                                     Start Codex in the background and return
   collect [name] [--into dir]        Review Git changes or save work.tar for --empty
-  attach name                        Show live work or saved output in Sheprd
-  shell name                         Attach to persistent Bash
+  attach name                        Attach here or show saved Codex output
+  shell name                         Start or reattach to persistent Bash
   status name                        Show sandbox and terminal state
-  destroy [name]                     Confirm by name to delete sandbox, device and disk
+  destroy [name]                     Confirm by name to delete sandbox and disk
 
 Omit the name for collect or destroy when this worktree has one session.
 Sandbox commands require exactly one registered OpenShell gateway with HTTPS and mTLS.
 Activate it with openshell gateway select NAME. hbox ignores gateway overrides.
-New sessions trust /sandbox/work inside the sandbox and try to open Sheprd.
+New sessions trust /sandbox/work inside the sandbox.
 Only trust projects you are willing to run. Use hbox status NAME to check the session.
-Switch devices in Sheprd to detach.
-Use hbox attach NAME to return. The GUI opens its own Bash in /sandbox/work.
-Detach from the separate persistent hbox shell with Ctrl+backslash.
-Avoid editing SSH config or Sheprd devices during spawn, attach and destroy.`
+Detach with Ctrl+backslash. Use hbox attach NAME to return.`
 
 // OpenShell 0.1.15's MAX_ROUTABLE_NAME_LEN for one DNS label.
 const maxNameLen = 63
@@ -78,6 +75,10 @@ func main() {
 		}
 	}
 	if err := run(os.Args[1:]); err != nil {
+		// Interactive attach reports its own errors. Preserve its exit status.
+		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() > 0 {
+			os.Exit(exit.ExitCode())
+		}
 		if errors.Is(err, errTerminated) {
 			os.Exit(143)
 		}
@@ -145,7 +146,8 @@ func run(args []string) error {
 Send HEAD from the current Git worktree, or specify owner/repo for GitHub,
 an HTTPS URL or git@host:path.
 name defaults to the repository name or local Git root name.
-Specify a name before the first message.
+Specify a name before the first message. Codex runs in the background.
+Use hbox attach NAME to interact in this terminal.
 
 --empty       Start without a project. Collect saves work.tar.
 --input FILE  Copy one local regular file to /sandbox/inputs/ before Codex starts.
@@ -288,7 +290,7 @@ List sandbox images for hbox --variant NAME or hbox spawn --variant NAME.
 	}
 	var lockFile *os.File
 	if action != "status" {
-		// Serialize local updates. The descriptor closes on exec into herdr-core.
+		// Serialize local updates until confirmation or interactive attachment.
 		var err error
 		lockFile, err = acquireOperationLock()
 		if err != nil {
@@ -323,8 +325,6 @@ List sandbox images for hbox --variant NAME or hbox spawn --variant NAME.
 		}
 	}
 	var box sandboxInfo
-	var w window
-	var windowErr error
 	if action != "spawn" {
 		box, err = gw.managed(context.Background(), name)
 		if err != nil {
@@ -336,11 +336,6 @@ List sandbox images for hbox --variant NAME or hbox spawn --variant NAME.
 			}
 		}
 	}
-	if action == "spawn" || action == "attach" {
-		// Remember the user's window before the upload. A missing GUI must
-		// not prevent remote work from starting.
-		w, windowErr = windowArgs()
-	}
 	if action == "spawn" || action == "collect" {
 		box, err = gw.transfer(action, name, box, spawn, into)
 		if err != nil || action == "collect" {
@@ -349,6 +344,7 @@ List sandbox images for hbox --variant NAME or hbox spawn --variant NAME.
 		fmt.Println("Check with: hbox status", name)
 		fmt.Println("Reconnect with: hbox attach", name)
 	}
+	var terms map[string]listedTerminal
 	switch action {
 	case "status":
 		if box.Phase == "" {
@@ -385,32 +381,23 @@ List sandbox images for hbox --variant NAME or hbox spawn --variant NAME.
 	case "destroy":
 		return gw.destroy(name, box, lockFile)
 	case "shell":
-		if err := gw.connect(name, box.ID, nil); err != nil {
-			return err
-		}
-		path, err := exec.LookPath("herdr-core")
-		if err != nil {
-			return err
-		}
-		return syscall.Exec(path, []string{"herdr-core", "attach", "hbox-" + name + "/shell"}, os.Environ())
-	}
-	if action == "spawn" {
-		if err := gw.connect(name, box.ID, &spawn); err != nil {
+		return gw.shell(name, box.ID, lockFile)
+	case "spawn":
+		if err := gw.startCodex(name, box.ID, spawn.prompt); err != nil {
 			return err
 		}
 		fmt.Println("Codex started on", name)
-	}
-	if windowErr == nil {
-		windowErr = w.openDevice(gw, name, box.ID, action == "attach")
-	}
-	if windowErr != nil {
-		err := fmt.Errorf("cannot open Herdr: %w. Check hbox status %s or hbox shell %s", windowErr, name, name)
-		if action == "attach" {
-			return err
+		if !infer {
+			return nil
 		}
-		fmt.Fprintf(os.Stderr, "Warning: %v. Retry hbox attach %s. Do not repeat spawn.\n", err, name)
+		terms, err = gw.terminals(context.Background(), name, "--all")
+	case "attach":
+		terms, err = gw.connect(name, box.ID, "--all")
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	return showCodex(name, terms["codex"], lockFile)
 }
 
 func (box sandboxInfo) printFailure() {
@@ -520,7 +507,7 @@ func acquireOperationLock() (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	// All processes sharing ~/.ssh/config need the same lock regardless of XDG_STATE_HOME.
+	// Use the same state directory as the saved Herdr connection, regardless of XDG_STATE_HOME.
 	lockPath := filepath.Join(home, ".local", "state", "hbox", "lock")
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0700); err != nil {
 		return nil, err
@@ -566,10 +553,7 @@ func (gw gateway) destroy(name string, target sandboxInfo, lockFile *os.File) er
 		return err
 	}
 	// Keep the sandbox available for recovery if local cleanup fails.
-	if _, err := gw.device(name, id, true); err != nil {
-		return err
-	}
-	if err := gw.machine(name, true); err != nil {
+	if err := gw.machine(name, id, true); err != nil {
 		return err
 	}
 	if err := gw.checkSandbox(context.Background(), name, id); err != nil {

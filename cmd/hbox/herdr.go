@@ -6,64 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
+	"regexp"
+	"syscall"
 )
 
 // Adapted from the ai-openshell/openshell v0.1.12 helper. See prepare-auth.sh.LICENSE.
 //
 //go:embed prepare-auth.sh
 var prepareAuth string
-
-func (gw gateway) machine(name string, remove bool) error {
-	alias := "hbox-" + name
-	// Gateway and sandbox names have already been checked for shell safety.
-	old := strings.Join(gw.remote(context.Background(), name, "/bin/sh", "-c").Args, " ")
-	via := proxyEnv + old
-	var list struct {
-		Machines []struct {
-			Name, Target   string
-			Temporary, Via bool
-		}
-	}
-	if err := data(command("herdr-core", "machine", "ls"), &list); err != nil {
-		return err
-	}
-	if list.Machines == nil {
-		return errors.New("missing Herdr machine list")
-	}
-	for _, m := range list.Machines {
-		if m.Name != alias {
-			continue
-		}
-		legacy := m.Target == old || m.Target == "env -u OPENSHELL_GATEWAY_ENDPOINT "+old
-		if !m.Temporary || !m.Via || (!legacy && m.Target != via) {
-			return fmt.Errorf("unrelated Herdr machine already uses %s", alias)
-		}
-		if !remove && m.Target == via {
-			return nil
-		}
-		// Refresh the old temporary connection without stopping remote terminals.
-		if _, err := output(command("herdr-core", "machine", "rm", alias)); err != nil {
-			return err
-		}
-		break
-	}
-	if remove {
-		return nil
-	}
-	_, err := output(command("herdr-core", "machine", "add", "--temp", "--name", alias, "--via", via))
-	return err
-}
-
-type terminal struct {
-	Name, State string
-	Argv        []string
-	PID         int
-	Foreground  *struct {
-		PID  int
-		Argv []string
-	}
-}
 
 // hc ls reports a string or null. herdr-core get has a separate, structured status.
 type listedTerminal struct {
@@ -102,13 +52,25 @@ func (gw gateway) terminals(ctx context.Context, name string, flags ...string) (
 	return named, nil
 }
 
-func (gw gateway) connect(name, id string, spawn *spawnOptions) error {
-	init := gw.remote(context.Background(), name, "mkdir", "-p", "/sandbox/work")
-	var prompt string
-	if spawn != nil {
-		prompt = spawn.prompt
-		// Only the gateway handle belongs in the sandbox. Never use local Codex credentials.
-		init = gw.remote(context.Background(), name, "bash", "-c", `set -eu
+func (gw gateway) connect(name, id string, flags ...string) (map[string]listedTerminal, error) {
+	// Machine registration can itself start the remote core. Start it with
+	// OpenShell's environment first, then recheck the sandbox after setup.
+	terms, err := gw.terminals(context.Background(), name, flags...)
+	if err != nil {
+		return nil, err
+	}
+	if err := gw.machine(name, id, false); err != nil {
+		return nil, err
+	}
+	if err := gw.checkSandbox(context.Background(), name, id); err != nil {
+		return nil, fmt.Errorf("connecting to %s (ID %s): %w", name, id, err)
+	}
+	return terms, nil
+}
+
+func (gw gateway) startCodex(name, id, prompt string) error {
+	// Only the gateway handle belongs in the sandbox. Never use local Codex credentials.
+	init := gw.remote(context.Background(), name, "bash", "-c", `set -eu
 export HOME=/sandbox
 mkdir -p /sandbox/work "$CODEX_HOME"
 if [[ ! -e "$CODEX_HOME/config.toml" ]]; then
@@ -118,7 +80,6 @@ if [[ -s "$CODEX_HOME/auth.json" ]]; then exit 0; fi
 [[ $CODEX_AUTH_ACCESS_TOKEN == openshell:resolve:* ]]
 unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 `+prepareAuth)
-	}
 	if err := execute(init); err != nil {
 		return err
 	}
@@ -126,49 +87,92 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 	if prompt != "" {
 		flags = append(flags, "--all")
 	}
-	live, err := gw.terminals(context.Background(), name, flags...)
+	live, err := gw.connect(name, id, flags...)
 	if err != nil {
-		return err
-	}
-	// Registering a machine can itself start the remote core.
-	if err := gw.machine(name, false); err != nil {
-		return err
-	}
-	start := func(program string, args ...string) error {
-		cmd := command("herdr-core", "run", "--bg", "--no-parent", "--on", "hbox-"+name, "--cwd", "/sandbox/work", "--name", program, "--")
-		cmd.Args = append(cmd.Args, args...)
-		_, err := output(cmd)
 		return err
 	}
 	if prompt != "" && len(live) != 0 {
 		return fmt.Errorf("%s already has terminal history. Message withheld. Check hbox status %s", name, name)
 	}
-	if spawn != nil && len(spawn.inputs) > 0 {
-		// Herdr setup can outlive the sandbox that received the inputs.
-		if err := gw.checkSandbox(context.Background(), name, id); err != nil {
-			return fmt.Errorf("before starting Codex on %s (ID %s): %w", name, id, err)
-		}
-	}
-	if _, ok := live["codex"]; spawn != nil && !ok {
+	if _, ok := live["codex"]; !ok {
 		fmt.Fprintf(os.Stderr, "Starting a new Codex process on %s.\n", name)
 		args := []string{"codex", "--no-daemon", "--approve-for-me"}
 		if prompt != "" {
 			args = append(args, "--", prompt)
 		}
-		if err := start("codex", args...); err != nil {
+		if err := runTerminal(name, "codex", args...); err != nil {
 			if prompt != "" {
 				return fmt.Errorf("%w. Message delivery uncertain. Check hbox status %s before resending", err, name)
 			}
 			return err
 		}
 	}
+	return nil
+}
+
+func runTerminal(name, program string, args ...string) error {
+	cmd := command("herdr-core", "run", "--bg", "--no-parent", "--on", "hbox-"+name, "--cwd", "/sandbox/work", "--name", program, "--")
+	cmd.Args = append(cmd.Args, args...)
+	_, err := output(cmd)
+	return err
+}
+
+func (gw gateway) shell(name, id string, lock *os.File) error {
+	if err := execute(gw.remote(context.Background(), name, "mkdir", "-p", "/sandbox/work")); err != nil {
+		return err
+	}
+	live, err := gw.connect(name, id)
+	if err != nil {
+		return err
+	}
 	if _, ok := live["shell"]; !ok {
-		if err := start("shell", "bash", "-i"); err != nil {
-			if spawn == nil {
-				return err
-			}
-			fmt.Fprintf(os.Stderr, "Warning: could not start Bash: %v. Retry with hbox shell %s.\n", err, name)
+		if err := runTerminal(name, "shell", "bash", "-i"); err != nil {
+			return err
 		}
 	}
+	return attachTerminal(lock, "hbox-"+name+"/shell")
+}
+
+var terminalAddress = regexp.MustCompile(`^t[0-9a-z]+$`)
+
+func showCodex(name string, term listedTerminal, lock *os.File) error {
+	if !terminalAddress.MatchString(term.Address) || (term.State != "live" && term.State != "finished") {
+		return fmt.Errorf("missing or ambiguous Codex terminal history. Check hbox status %s or hbox shell %s", name, name)
+	}
+	target := "hbox-" + name + "/" + term.Address
+	if term.State == "live" {
+		err := attachTerminal(lock, "--history", "1000", target)
+		if err == nil {
+			return nil
+		}
+		// Codex can exit between ls and attach. Check the same terminal ID,
+		// since another session could already have reused the name.
+		var result struct {
+			State    string
+			ExitCode *int `json:"exit_code"`
+		}
+		if data(command("herdr-core", "get", target), &result) != nil || result.State != "finished" {
+			return err
+		}
+		term.ExitCode = result.ExitCode
+	}
+	if err := execute(command("herdr-core", "read", target, "--lines", "1000")); err != nil {
+		return err
+	}
+	code := "unknown"
+	if term.ExitCode != nil {
+		code = fmt.Sprint(*term.ExitCode)
+	}
+	fmt.Printf("\nCodex finished (exit %s)\n", code)
 	return nil
+}
+
+// Other hbox operations must be possible throughout an interactive session.
+func attachTerminal(lock *os.File, args ...string) error {
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		return err
+	}
+	cmd := command("herdr-core", append([]string{"attach"}, args...)...)
+	cmd.Stdout = os.Stdout
+	return cmd.Run()
 }

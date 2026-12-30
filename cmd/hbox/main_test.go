@@ -142,7 +142,6 @@ case "$2" in
  *) exit 99;;
 esac`)
 	tool(t, "herdr-core", `if [[ "$*" == "machine ls" ]]; then echo '{"machines":[]}'; else exit 97; fi`)
-	tool(t, "sheprd", `echo '[{"active":true,"id":1}]'`)
 	cachePinnedVariant(t, testFullImage)
 	return t
 }
@@ -402,11 +401,6 @@ func TestProcessErrors(test *testing.T) {
 	tool(t, "openshell", "echo invalid")
 	_, stderr = cli(t, "", 1, "status", "demo")
 	contains(t, stderr, "openshell")
-	tool(t, "openshell", `echo "$BOX"`)
-	setupMachine(t)
-	tool(t, "sheprd", `echo '{"error":{"message":"No active client"}}'; exit 2`)
-	_, stderr = cli(t, "", 1, "attach", "demo")
-	contains(t, stderr, "No active client")
 }
 
 func TestFailedCreate(test *testing.T) {
@@ -593,24 +587,6 @@ func TestDestroy(test *testing.T) {
 			}
 		})
 	}
-}
-
-func TestDestroyRegisteredDevice(test *testing.T) {
-	t := setupDevice(test)
-	addDevice(t)
-	setupMachine(t)
-	t.env["BOX"] = strings.Replace(managedBox, "one", uid, 1)
-	tool(t, "openshell", `case "$2" in
- get) echo "$BOX";;
- delete)
-    [[ -f removed && ! -e .ssh/config.d/hbox-openshell-demo ]]
-    [[ -f state/herdr/client/endpoints.json ]]
-    ! grep -q hbox-demo state/herdr/client/endpoints.json || exit 98;;
- *) exit 99;;
-esac`)
-	cli(t, "demo\n", 0, "destroy", "demo")
-	contains(t, read(t, "calls"), "sandbox delete")
-	check(t, read(t, config), originalSSH)
 }
 
 func TestReplacedSandbox(test *testing.T) {

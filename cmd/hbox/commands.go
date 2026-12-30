@@ -117,10 +117,6 @@ func output(cmd *exec.Cmd) (string, error) {
 func data(cmd *exec.Cmd, dst any) error {
 	raw, err := output(cmd)
 	if err != nil {
-		var payload struct{ Error struct{ Message string } }
-		if cmd.Args[0] == "sheprd" && json.Unmarshal([]byte(raw), &payload) == nil && payload.Error.Message != "" {
-			return errors.New(payload.Error.Message)
-		}
 		return err
 	}
 	if err := json.Unmarshal([]byte(raw), dst); err != nil {

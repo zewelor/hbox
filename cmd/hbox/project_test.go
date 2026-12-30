@@ -670,8 +670,8 @@ case "$2" in
      *"hc ls --json"|*"hc ls --json --all")
        if [[ "${MODE:-new}" == finished && "$*" == *" --all" ]]; then
          echo '{"terminals":[{"name":"codex","address":"t7","state":"finished","exit_code":0}]}'
-       elif [[ "${MODE:-new}" != disappears && ! -f "$HOME/codex.args" ]]; then echo '{"terminals":[]}'
-       else echo '{"terminals":[{"name":"codex","address":"t7","state":"live"},{"name":"shell","state":"live"}]}'; fi
+       elif [[ "${MODE:-new}" == new && ! -f "$HOME/codex.args" ]]; then echo '{"terminals":[]}'
+       else echo '{"terminals":[{"name":"codex","address":"t7","state":"live"}]}'; fi
        exit 0;;
    esac
    set -- "${@//\/sandbox\//"$HOME"/sandbox/}"
@@ -711,7 +711,6 @@ func TestRemoteProject(test *testing.T) {
  "machine add "*) ;;
  run*)
    while [[ "$1" != -- ]]; do shift; done; shift
-   if [[ "$*" == "bash -i" ]]; then exit 0; fi
    cd "$HOME/sandbox/work"
    exec "$@";;
  *) exit 99;;
@@ -779,7 +778,7 @@ func TestRemoteArguments(test *testing.T) {
 
 func localSession(test *testing.T) *fixture {
 	test.Helper()
-	t := setupGUI(test)
+	t := setupSession(test)
 	tool(t, "stat", `echo "42:$BIRTH"`)
 	t.env["BIRTH"] = "2026-01-01 10:00:00.000000001 +0000"
 	projectGateway(t)
@@ -904,14 +903,13 @@ func TestLocalSession(test *testing.T) {
 	git(t, ".", "commit", "-qm", "later", "--allow-empty")
 	put(t, "sub/file", "file")
 	t.dir = t.path("sub")
-	t.env["MODE"] = "disappears"
 	put(t, home+"/calls", "")
 	cli(t, "", 0)
 	check(t, read(t, work+"/result"), "pending")
 	_, stderr = cli(t, "", 1, "do not repeat")
 	contains(t, stderr, "new session", "demo")
 	calls := read(t, home+"/calls")
-	contains(t, calls, "sheprd tab focus")
+	contains(t, calls, "herdr-core attach --history 1000 hbox-demo/t7")
 	excludes(t, calls, "skopeo", "sandbox create", "openshell sandbox upload ", "herdr-core run", "do not repeat")
 	git(t, work, "add", "result")
 	git(t, work, "commit", "-qm", "result")
@@ -951,7 +949,7 @@ func TestProjectIdentity(test *testing.T) {
 	cli(t, "demo\n", 1, "destroy")
 	calls := read(t, home+"/calls")
 	contains(t, calls, "sandbox create")
-	excludes(t, calls, "sandbox upload", "sandbox exec", "sandbox delete", "sheprd host", "herdr-core", "wrong project")
+	excludes(t, calls, "sandbox upload", "sandbox exec", "sandbox delete", "herdr-core", "wrong project")
 }
 
 func TestLookupFailure(test *testing.T) {
@@ -973,7 +971,7 @@ func TestLookupFailure(test *testing.T) {
 			cli(t, "", 1)
 			cli(t, "", 1, "collect")
 			cli(t, "demo\n", 1, "destroy")
-			excludes(t, read(t, home+"/calls"), "sandbox create", "sandbox delete", "sandbox exec", "sheprd")
+			excludes(t, read(t, home+"/calls"), "sandbox create", "sandbox delete", "sandbox exec")
 		})
 	}
 }
@@ -1015,7 +1013,7 @@ esac`)
 	contains(t, stderr, "setup")
 	check(t, git(t, ".", "for-each-ref", "refs/hbox"), "")
 	cli(t, "chosen\n", 1, "destroy")
-	excludes(t, read(t, home+"/calls"), "sandbox create", "sandbox delete", "sheprd", "herdr-core")
+	excludes(t, read(t, home+"/calls"), "sandbox create", "sandbox delete", "herdr-core")
 }
 
 func TestUnknownBirthTime(test *testing.T) {
@@ -1080,8 +1078,8 @@ func TestLocalPromptOptions(test *testing.T) {
 	checkMessage(t, task)
 	calls := read(t, home+"/calls")
 	contains(t, calls, "--from "+pinned+" --cpu 2 --memory 8Gi")
-	contains(t, calls, "sheprd tab focus", "herdr-core send")
-	contains(t, calls, "--name shell")
+	contains(t, calls, "herdr-core attach --history 1000 hbox-demo/t7")
+	excludes(t, calls, "herdr-core send", "--name shell")
 
 	t.env["MODE"] = "finished"
 	out, _ = cli(t, "", 0, "status", "demo")
@@ -1094,7 +1092,7 @@ func TestLocalPromptOptions(test *testing.T) {
 		contains(t, stderr, "new session", "demo")
 		excludes(t, stderr, task)
 	}
-	excludes(t, read(t, home+"/calls"), "sandbox create", "sandbox exec", "upload", "skopeo", "sheprd", "herdr-core")
+	excludes(t, read(t, home+"/calls"), "sandbox create", "sandbox exec", "upload", "skopeo", "herdr-core")
 
 	work := home + "/sandbox/work"
 	put(t, work+"/result", "agent")
@@ -1105,12 +1103,12 @@ func TestLocalPromptOptions(test *testing.T) {
 	check(t, git(t, ".", "rev-parse", "refs/hbox/demo/"+tip), tip)
 	cli(t, "", 0)
 	calls = read(t, home+"/calls")
-	contains(t, calls, "sheprd tab focus")
-	excludes(t, calls, "herdr-core run", "space create", "herdr-core send")
+	contains(t, calls, "herdr-core read hbox-demo/t7 --lines 1000")
+	excludes(t, calls, "herdr-core run", "herdr-core send")
 	excludes(t, calls, task, "sandbox create", "openshell sandbox upload ", "skopeo", "codex --no-daemon exec")
 }
 
-func TestDestroyWithoutDevice(test *testing.T) {
+func TestSessionLeavesGlobalConfigUntouched(test *testing.T) {
 	test.Parallel()
 	t := localSession(test)
 	home := t.home
