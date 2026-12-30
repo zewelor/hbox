@@ -143,7 +143,7 @@ func (gw gateway) device(name, uid string, remove bool) (string, error) {
 		return "", err
 	}
 	state := os.Getenv("XDG_STATE_HOME")
-	if state == "" {
+	if !filepath.IsAbs(state) {
 		state = filepath.Join(home, ".local/state")
 	}
 	path := filepath.Join(state, "herdr/client/endpoints.json")
