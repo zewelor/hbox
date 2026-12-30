@@ -250,8 +250,9 @@ label derived from the host name, Git worktree and Git directory paths, and
 the Git directory inode and creation time. If the filesystem lacks creation
 times, use explicit sandbox names. Subdirectories and later commits keep the
 same session. Another clone or linked worktree has its own identity. The default
-name is the lowercase worktree directory name. If it exceeds 19 characters
-or is otherwise invalid, hbox uses `project-<hash>`.
+name is the lowercase worktree directory name. If it exceeds 63 characters
+or is otherwise invalid, hbox uses `project-<hash>`. Names longer than
+19 characters require OpenShell 0.1.15 or newer.
 
 With one match, `hbox`, `hbox collect` and `hbox destroy` check that the sandbox
 is managed, ready and contains the initialized project. With no match, only

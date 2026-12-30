@@ -999,17 +999,28 @@ func TestUnknownBirthTime(test *testing.T) {
 
 func TestProjectName(test *testing.T) {
 	test.Parallel()
-	t := localSession(test)
-	home := t.home
-	dir := strings.Repeat("a", 20)
-	git(t, ".", "worktree", "add", "-q", "--detach", home+"/"+dir)
-	t.dir = t.path(home + "/" + dir)
-	cli(t, "", 0, "inspect")
-	name := strings.TrimSpace(read(t, home+"/name"))
-	if !strings.HasPrefix(name, "project-") || len(name) > 19 {
-		t.Fatalf("invalid fallback name %q", name)
+	for _, tc := range []struct {
+		label, dir string
+	}{
+		{label: "long valid name", dir: strings.Repeat("A", 63)},
+		{label: "too long for OpenShell", dir: strings.Repeat("a", 64)},
+	} {
+		test.Run(tc.label, func(test *testing.T) {
+			t := localSession(test)
+			home := t.home
+			git(t, ".", "worktree", "add", "-q", "--detach", home+"/"+tc.dir)
+			t.dir = t.path(home + "/" + tc.dir)
+			cli(t, "", 0, "inspect")
+			name := strings.TrimSpace(read(t, home+"/name"))
+			want := strings.ToLower(tc.dir)
+			if len(tc.dir) > 63 {
+				project := strings.TrimSpace(read(t, home+"/project"))
+				want = ("project-" + project)[:19]
+			}
+			check(t, name, want)
+			cli(t, "", 0, "status", name)
+		})
 	}
-	cli(t, "", 0, "status", name)
 }
 
 func TestLocalPromptOptions(test *testing.T) {

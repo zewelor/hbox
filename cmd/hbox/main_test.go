@@ -196,7 +196,7 @@ func excludes(t testing.TB, got string, unexpected ...string) {
 func TestArguments(test *testing.T) {
 	test.Parallel()
 	t := setup(test)
-	for _, name := range []string{"--all", "a;id", "../demo", "$(id)", "two words", "A", "a-", "", strings.Repeat("a", 20)} {
+	for _, name := range []string{"--all", "a;id", "../demo", "$(id)", "two words", "A", "a-", "", strings.Repeat("a", 64)} {
 		cli(t, "", 2, "destroy", name)
 	}
 	cli(t, "", 2, "attach")
@@ -242,8 +242,9 @@ func TestArguments(test *testing.T) {
 func TestNameLimit(test *testing.T) {
 	test.Parallel()
 	t := setup(test)
-	name := strings.Repeat("a", 19)
-	cli(t, "", 2, "spawn", "--empty", name+"b")
+	name := strings.Repeat("a", 63)
+	_, stderr := cli(t, "", 2, "spawn", "--empty", name+"b")
+	contains(t, stderr, "1–63")
 	check(t, read(t, "calls"), "")
 	cli(t, "", 1, "spawn", "--empty", name)
 	contains(t, read(t, "calls"), "--name "+name+" ")

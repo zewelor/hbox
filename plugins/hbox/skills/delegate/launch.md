@@ -96,8 +96,10 @@ Include the following instruction in the prompt.
 through Codex's automatic reviewer. Respect a denial and report the blocker."
 
 Give the user the launch HEAD, an unused name and `hbox status NAME`.
-Use up to 19 lowercase letters, digits and internal hyphens, starting with
-a letter. Recheck HEAD immediately before launch. Stop if it changed.
+Use up to 63 lowercase letters, digits and internal hyphens, starting with
+a letter. Names longer than 19 characters require OpenShell 0.1.15 or newer
+and an hbox CLI that accepts them. Recheck HEAD immediately before launch.
+Stop if it changed.
 Run `hbox spawn [options] NAME -- "PROMPT"` once, passing the prompt as one safely
 quoted argument. Put approved inputs, any approved `--dirty` and the selected
 `--image REF` (if needed) before NAME.

@@ -52,8 +52,11 @@ Use hbox attach NAME to return. The GUI opens its own Bash in /sandbox/work.
 Detach from the separate persistent hbox shell with Ctrl+backslash.
 Avoid editing SSH config or Sheprd devices during spawn, attach and destroy.`
 
-// OpenShell 0.1.12 with the default workspace.
-const maxNameLen = 19
+// OpenShell 0.1.15's MAX_ROUTABLE_NAME_LEN for one DNS label.
+const maxNameLen = 63
+
+// Keep generated fallback names stable across upgrades.
+const fallbackNameLen = 19
 
 var namePattern = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
 
@@ -253,7 +256,7 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 				if spawn.key == "" {
 					usageError("specify a valid sandbox name with hbox spawn NAME")
 				}
-				name = ("project-" + spawn.key)[:maxNameLen]
+				name = ("project-" + spawn.key)[:fallbackNameLen]
 			}
 		}
 	}
