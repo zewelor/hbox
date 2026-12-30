@@ -114,7 +114,12 @@ func TestCollectArchiveFailure(test *testing.T) {
 			case "late collision":
 				tool(t, "mv", `touch demo; exec /usr/bin/mv "$@"`)
 			case "interrupt":
-				tool(t, "openshell", `if [[ "$2" == get ]]; then echo "$BOX"; else echo partial; kill -INT "$PPID"; fi`)
+				// Keep the transfer in flight until hbox receives SIGINT and
+				// cancels the child. An immediate exit races signal delivery.
+				tool(t, "openshell", `if [[ "$2" == get ]]; then echo "$BOX"; exit 0; fi
+echo partial
+kill -INT "$PPID"
+exec sleep 8`)
 				code = 130
 			}
 			out, msg := cli(t, "", code, "collect", "demo")
