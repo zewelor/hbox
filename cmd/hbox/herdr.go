@@ -147,7 +147,10 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 	}
 	if _, ok := live["codex"]; spawn != nil && !ok {
 		fmt.Fprintf(os.Stderr, "Starting a new Codex process on %s.\n", name)
-		args := []string{"env", "SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt",
+		// Node uses its own trust store by default, even with SSL_CERT_FILE set.
+		args := []string{"env",
+			"SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt",
+			"NODE_EXTRA_CA_CERTS=/run/openshell-supervisor-ca/material/ca.crt",
 			"SQLITE_TMPDIR=/tmp", "codex", "--no-daemon", "--approve-for-me"}
 		if prompt != "" {
 			args = append(args, "--", prompt)

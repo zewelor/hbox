@@ -306,7 +306,9 @@ func TestSpawnKeepsWindow(test *testing.T) {
 	}
 	contains(t, calls, "--via "+viaTarget, "sandbox ssh-config -g dev-west --workspace default demo")
 	contains(t, read(t, entry), "ssh-proxy --gateway-name dev-west --name demo --workspace default")
-	contains(t, calls, "--name codex -- env SSL_CERT_FILE=", "codex --no-daemon --approve-for-me\n",
+	contains(t, calls, "--name codex -- env SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt "+
+		"NODE_EXTRA_CA_CERTS=/run/openshell-supervisor-ca/material/ca.crt ",
+		"codex --no-daemon --approve-for-me\n",
 		"--name shell -- bash -i\n", "herdr-core send hbox-demo/t3 bash -c", "hbox-view t7", "sheprd run new_core_terminal")
 	if strings.Count(calls, "herdr-core send") != 1 || !strings.HasSuffix(calls, "sheprd tab focus 9007199254740993 --window 1000000 --json\n") {
 		t.Fatal(calls)

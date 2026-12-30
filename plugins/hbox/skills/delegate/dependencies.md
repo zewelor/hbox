@@ -107,10 +107,11 @@ client over a general interpreter. Never authorize a workspace-controlled binary
 5. After cleanup, distinguish timeouts and `NET:FAIL` from certificate errors.
    Check for an upstream proxy or cluster restriction before retrying.
    Report a confirmed restriction without changing infrastructure.
-   For an npm certificate error, check the trusted OpenShell
-   bundle at `/run/openshell-supervisor-ca/material/ca-bundle.crt`. If readable,
-   prepare one retry with
-   `NODE_EXTRA_CA_CERTS=/run/openshell-supervisor-ca/material/ca-bundle.crt`.
+   For an npm certificate error, check `NODE_EXTRA_CA_CERTS` in the failing
+   shell. New hbox sessions set it for Codex. If missing and the OpenShell
+   CA file is readable, prepare one retry with
+   `NODE_EXTRA_CA_CERTS=/run/openshell-supervisor-ca/material/ca.crt`.
+   If already set or the file is unavailable, report the error and path.
    Repeat steps 2–4 if temporary access is needed again. Keep TLS and
    integrity checks enabled.
 

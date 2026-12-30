@@ -163,6 +163,12 @@ existing sandboxes unchanged. Updating the plugin alone cannot change policy.
 | RubyGems | `/usr/local/bin/ruby` | `rubygems.org`, `index.rubygems.org` |
 | Go modules | `/usr/local/go/bin/go` | `proxy.golang.org`, `sum.golang.org` |
 
+hbox sets `NODE_EXTRA_CA_CERTS` when starting Codex so Node.js and npm
+trust the sandbox's OpenShell certificate authority (CA). If the variable
+is missing in your shell (including `hbox shell NAME` or an older session),
+run `export NODE_EXTRA_CA_CERTS=/run/openshell-supervisor-ca/material/ca.crt`
+in the same shell before running npm.
+
 Use `npm install --no-audit` because the audit sends a POST. Choose
 `ghcr.io/zewelor/codex:latest-full` for Go. Ruby requires a compatible
 image with Ruby installed. Check the real executable path in custom images.
