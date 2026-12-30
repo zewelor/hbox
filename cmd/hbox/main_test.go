@@ -448,8 +448,11 @@ func TestDestroy(test *testing.T) {
 	for _, tc := range []struct{ name, answer, box, want string }{
 		{"unmanaged", "demo\n", `{"labels":{}}`, "not managed"},
 		{"cancel", "other\n", managedBox, "cancelled"},
+		{"partial crlf", "demo\r", managedBox, "cancelled"},
+		{"trailing space", "demo \r\n", managedBox, "cancelled"},
 		{"eof", "", managedBox, "EOF"},
 		{"confirmed", "demo\n", managedBox, ""},
+		{"confirmed crlf", "demo\r\n", managedBox, ""},
 	} {
 		test.Run(tc.name, func(test *testing.T) {
 			t := setup(test)

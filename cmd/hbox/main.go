@@ -519,7 +519,7 @@ func (gw gateway) destroy(name string, target sandboxInfo, lockFile *os.File) er
 	if err != nil && answer == "" {
 		return err
 	}
-	if strings.TrimSuffix(answer, "\n") != name {
+	if strings.TrimSuffix(strings.TrimSuffix(answer, "\r\n"), "\n") != name {
 		return errors.New("cancelled")
 	}
 	// The lock path may point to a different file after the prompt.
