@@ -288,7 +288,10 @@ The prompt, `--dirty`, `--input`, `--size` and `--image` apply only to new sessi
 If a worktree session already exists, use bare `hbox` to return or
 `hbox spawn NEW-NAME "PROMPT"` for a separate session. Start named sessions
 one at a time because hbox locks local updates. Once launched, the remote
-tasks can run in parallel.
+tasks can run in parallel. Commands that update local files share
+`~/.local/state/hbox/lock` even when their `XDG_STATE_HOME` values differ.
+`hbox destroy` releases this lock while waiting for confirmation, then
+reacquires it and checks the sandbox ID before deletion.
 
 ### Reconnect and check progress
 
@@ -425,6 +428,11 @@ completion contacts the gateway.
 </details>
 
 ### 3. Update or roll back
+
+Before switching versions, let local hbox commands finish or cancel them,
+including any pending `hbox destroy` prompts. Versions through v0.12.0 lock
+the home directory and cannot coordinate with versions using the lockfile.
+Remote sessions can keep running.
 
 For mise, replace `latest` in the install command with the desired Packslip
 version to switch releases. The following steps apply to manual installs.

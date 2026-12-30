@@ -257,23 +257,15 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 			}
 		}
 	}
+	var lockFile *os.File
 	if action != "status" {
 		// Serialize local updates. The descriptor closes on exec into herdr-core.
-		home, err := os.UserHomeDir()
+		var err error
+		lockFile, err = acquireOperationLock()
 		if err != nil {
 			return err
 		}
-		dir, err := os.Open(home)
-		if err != nil {
-			return err
-		}
-		defer func() { reportCleanup(dir.Close()) }()
-		if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-			if errors.Is(err, syscall.EWOULDBLOCK) {
-				return errors.New("another hbox operation is in progress. Retry when it finishes")
-			}
-			return err
-		}
+		defer func() { reportCleanup(lockFile.Close()) }()
 	}
 	gw, err := activeGateway()
 	if err != nil {
@@ -362,7 +354,7 @@ Omit name for this worktree's only session. Type its name to confirm deletion.`)
 		}
 		return nil
 	case "destroy":
-		return gw.destroy(name, box)
+		return gw.destroy(name, box, lockFile)
 	case "shell":
 		if err := gw.connect(name, box.ID, nil); err != nil {
 			return err
@@ -489,11 +481,38 @@ func (gw gateway) checkSandbox(ctx context.Context, name, id string) error {
 	return nil
 }
 
-func (gw gateway) destroy(name string, target sandboxInfo) error {
+func acquireOperationLock() (*os.File, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	// All processes sharing ~/.ssh/config need the same lock regardless of XDG_STATE_HOME.
+	lockPath := filepath.Join(home, ".local", "state", "hbox", "lock")
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		reportCleanup(f.Close())
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errors.New("another hbox operation is in progress. Retry when it finishes")
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
+func (gw gateway) destroy(name string, target sandboxInfo, lockFile *os.File) error {
 	id := target.ID
 	dirty := target.Labels["hbox-dirty"] == "true"
 	if dirty {
 		fmt.Println("Run destroy from the original repository to remove its local snapshot ref. Review refs will remain.")
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN); err != nil {
+		return err
 	}
 	fmt.Printf("Delete %s on %s and its entire disk? Type %s to confirm: ", name, gw, name)
 	answer, err := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -503,6 +522,12 @@ func (gw gateway) destroy(name string, target sandboxInfo) error {
 	if strings.TrimSuffix(answer, "\n") != name {
 		return errors.New("cancelled")
 	}
+	// The lock path may point to a different file after the prompt.
+	currentLock, err := acquireOperationLock()
+	if err != nil {
+		return err
+	}
+	defer func() { reportCleanup(currentLock.Close()) }()
 	if err := gw.checkSandbox(context.Background(), name, id); err != nil {
 		return err
 	}

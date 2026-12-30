@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -61,7 +62,7 @@ esac`)
 	tool(t, "herdr-core", `case "$*" in
  "machine ls") echo '{"machines":[]}';;
  "machine add"*|run*) ;;
- "attach hbox-demo/shell") flock -n "$HOME" true; echo attached; exit 23;;
+ "attach hbox-demo/shell") flock -n "$HOME/.local/state/hbox/lock" true; echo attached; exit 23;;
  *) exit 97;;
 esac`)
 	out, _ := cli(t, "", 23, "shell", "demo")
@@ -74,25 +75,122 @@ esac`)
 func TestOperationLock(test *testing.T) {
 	test.Parallel()
 	t := setup(test)
-	home := t.home
-	dir, err := os.Open(home)
+
+	// Locking $HOME must not block hbox.
+	homeDir, err := os.Open(t.home)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := dir.Close(); err != nil {
+		if err := homeDir.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+	if err := syscall.Flock(int(homeDir.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	_, stderr := cli(t, "demo\n", 1, "destroy", "demo")
-	contains(t, stderr, "in progress")
+	cli(t, "demo\n", 0, "destroy", "demo")
+	put(t, "calls", "")
+
+	// Locking the dedicated state lockfile blocks mutating operations.
+	lockPath := filepath.Join(t.home, ".local", "state", "hbox", "lock")
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := lockFile.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	// Processes sharing ~/.ssh/config must contend even with different XDG settings.
+	for _, state := range []string{t.env["XDG_STATE_HOME"], "", filepath.Join(t.home, "other")} {
+		t.env["XDG_STATE_HOME"] = state
+		_, stderr := cli(t, "demo\n", 1, "destroy", "demo")
+		contains(t, stderr, "in progress")
+	}
 	check(t, read(t, "calls"), "")
 	t.env["BOX"] = strings.Replace(managedBox, "Ready", "Starting", 1)
 	out, _ := cli(t, "", 0, "status", "demo")
 	check(t, out, "demo Starting\n")
+}
+
+func TestDestroyReleasesLockWhileWaitingForConfirmation(test *testing.T) {
+	test.Parallel()
+	test.Run("original lock", func(t *testing.T) { checkDestroyContention(t, false) })
+	test.Run("replaced lock", func(t *testing.T) { checkDestroyContention(t, true) })
+}
+
+func checkDestroyContention(test *testing.T, replace bool) {
+	test.Helper()
+	t := setup(test)
+	cmd := cliCommand(t, "destroy", "demo")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := false
+	defer func() {
+		_ = stdin.Close()
+		if !waited {
+			_ = cmd.Wait()
+		}
+	}()
+
+	// Wait until the confirmation prompt has been printed.
+	buf := make([]byte, 256)
+	var prompted string
+	for !strings.Contains(prompted, "to confirm:") {
+		n, err := stdout.Read(buf)
+		if n > 0 {
+			prompted += string(buf[:n])
+		}
+		if err != nil {
+			t.Fatalf("read prompt (%q): %v", prompted, err)
+		}
+	}
+
+	// A state directory cleanup may remove the lock while the prompt is open.
+	lockPath := filepath.Join(t.home, ".local", "state", "hbox", "lock")
+	if replace {
+		if err := os.Remove(lockPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lockFile.Close() }()
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatalf("lock held while waiting for destroy confirmation: %v", err)
+	}
+
+	if _, err := stdin.Write([]byte("demo\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = stdin.Close()
+	waited = true
+	if err := cmd.Wait(); err == nil {
+		t.Fatal("expected destroy to fail when lock was acquired during confirmation")
+	}
+	contains(t, stderr.String(), "in progress")
+	excludes(t, read(t, "calls"), "delete")
 }
 
 func setupGUI(test *testing.T) *fixture {
