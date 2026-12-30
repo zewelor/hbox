@@ -108,10 +108,12 @@ client over a general interpreter. Never authorize a workspace-controlled binary
    Check for an upstream proxy or cluster restriction before retrying.
    Report a confirmed restriction without changing infrastructure.
    For an npm certificate error, check `NODE_EXTRA_CA_CERTS` in the failing
-   shell. New hbox sessions set it for Codex. If missing and the OpenShell
-   CA file is readable, prepare one retry with
-   `NODE_EXTRA_CA_CERTS=/run/openshell-supervisor-ca/material/ca.crt`.
-   If already set or the file is unavailable, report the error and path.
+   shell. Herdr starts with the CA values from OpenShell. Running Herdr
+   servers keep the environment they started with. Compare the failing
+   terminal's value with the one from OpenShell `sandbox exec`. For a
+   missing or stale value, prepare one retry using the current OpenShell
+   value if its CA file is readable. If the value already matches or the
+   file is unavailable, report the error and path.
    Repeat steps 2–4 if temporary access is needed again. Keep TLS and
    integrity checks enabled.
 

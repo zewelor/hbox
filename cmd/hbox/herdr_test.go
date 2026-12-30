@@ -306,9 +306,7 @@ func TestSpawnKeepsWindow(test *testing.T) {
 	}
 	contains(t, calls, "--via "+viaTarget, "sandbox ssh-config -g dev-west --workspace default demo")
 	contains(t, read(t, entry), "ssh-proxy --gateway-name dev-west --name demo --workspace default")
-	contains(t, calls, "--name codex -- env SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt "+
-		"NODE_EXTRA_CA_CERTS=/run/openshell-supervisor-ca/material/ca.crt ",
-		"codex --no-daemon --approve-for-me\n",
+	contains(t, calls, "--name codex -- codex --no-daemon --approve-for-me\n",
 		"--name shell -- bash -i\n", "herdr-core send hbox-demo/t3 bash -c", "hbox-view t7", "sheprd run new_core_terminal")
 	if strings.Count(calls, "herdr-core send") != 1 || !strings.HasSuffix(calls, "sheprd tab focus 9007199254740993 --window 1000000 --json\n") {
 		t.Fatal(calls)
@@ -549,6 +547,69 @@ esac`)
 			}
 			contains(t, string(out), "saved task output", "Codex finished (exit 7)")
 			excludes(t, read(t, "calls"), "codex ")
+		})
+	}
+}
+
+func TestHerdrEnvironment(test *testing.T) {
+	test.Parallel()
+	for _, action := range []string{"status", "shell", "attach", "spawn"} {
+		test.Run(action, func(test *testing.T) {
+			t := setupGUI(test)
+			// Run the actual remote command against a fresh hc. A first ls
+			// without an explicit start loses the supervisor environment.
+			tool(t, "openshell", `case "$2" in
+ get) echo "$BOX";;
+ create) ;;
+ ssh-config) `+sshConfig+`;;
+ exec)
+   while [[ "$1" != -- ]]; do shift; done; shift
+   case "$*" in
+     *CODEX_AUTH_ACCESS_TOKEN*|*"mkdir -p /sandbox/work"*) exit 0;;
+   esac
+   export CANARY=private SSL_CERT_FILE="/custom CA/bundle" NODE_EXTRA_CA_CERTS="/custom CA/node"
+   export DENO_CERT=deno REQUESTS_CA_BUNDLE=requests GIT_SSL_CAINFO=git CURL_CA_BUNDLE=curl
+   export SQLITE_TMPDIR=/tmp CODEX_HOME="$HOME/.codex"
+   exec "$@";;
+ *) exit 99;;
+esac`)
+			put(t, "hc", `#!/bin/bash
+set -eu
+case "$*" in
+ "server start")
+   [[ ! -v CANARY && ! -v CODEX_ACCOUNT_ID ]]
+   [[ $SSL_CERT_FILE == "/custom CA/bundle" && $NODE_EXTRA_CA_CERTS == "/custom CA/node" ]]
+   [[ $DENO_CERT == deno && $REQUESTS_CA_BUNDLE == requests && $CURL_CA_BUNDLE == curl && $GIT_SSL_CAINFO == git ]]
+   [[ $SQLITE_TMPDIR == /tmp && $CODEX_HOME == "$HOME/.codex" ]]
+   echo started
+   touch "$HOME/started";;
+ "ls --json"*)
+   [[ -f "$HOME/started" ]] || { echo "implicit start" >&2; exit 31; }
+   if [[ "$MODE" == new && ! -f "$HOME/codex.args" ]]; then echo '{"terminals":[]}'
+   else echo '{"terminals":[{"name":"codex","address":"t7","state":"live"},{"name":"shell","state":"live"}]}'; fi;;
+ *) exit 97;;
+esac`)
+			if err := os.Chmod(t.path("hc"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{action, "demo"}
+			if action == "spawn" {
+				args = append(args, "--empty")
+			} else {
+				t.env["MODE"] = "existing"
+			}
+			if action == "shell" {
+				tool(t, "herdr-core", `case "$*" in
+ "machine ls") echo '{"machines":[]}';;
+ "machine add"*|"attach hbox-demo/shell") ;;
+ *) exit 99;;
+esac`)
+			}
+			cli(t, "", 0, args...)
+			calls := read(t, "calls")
+			if before, _, found := strings.Cut(calls, "herdr-core machine add"); found && !strings.Contains(before, "hc server start") {
+				t.Fatal("machine registration can start the core before it inherits CA settings")
+			}
 		})
 	}
 }

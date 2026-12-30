@@ -132,11 +132,16 @@ func info(ctx context.Context, address string) (terminal, error) {
 	return term, err
 }
 
-func (w window) openDevice(gw gateway, name, uid string) error {
+func (w window) openDevice(gw gateway, name, uid string, register bool) error {
 	ctx := context.Background()
 	terms, err := gw.terminals(ctx, name, "--all")
 	if err != nil {
 		return err
+	}
+	if register {
+		if err := gw.machine(name, false); err != nil {
+			return err
+		}
 	}
 	target := terms["codex"].Address
 	if !terminalAddress.MatchString(target) {

@@ -658,7 +658,7 @@ case "$2" in
    while [[ "$1" != -- ]]; do shift; done; shift
    case "$*" in
      *CODEX_AUTH_ACCESS_TOKEN*) touch "$HOME/auth-init"; exit 0;;
-     "hc ls --json"|"hc ls --json --all")
+     *"hc ls --json"|*"hc ls --json --all")
        if [[ "${MODE:-new}" == finished && "$*" == *" --all" ]]; then
          echo '{"terminals":[{"name":"codex","address":"t7","state":"finished","exit_code":0}]}'
        elif [[ "${MODE:-new}" != disappears && ! -f "$HOME/codex.args" ]]; then echo '{"terminals":[]}'

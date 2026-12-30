@@ -393,11 +393,9 @@ List sandbox images for hbox --variant NAME or hbox spawn --variant NAME.
 			return err
 		}
 		fmt.Println("Codex started on", name)
-	} else if err := gw.machine(name, false); err != nil {
-		return err
 	}
 	if windowErr == nil {
-		windowErr = w.openDevice(gw, name, box.ID)
+		windowErr = w.openDevice(gw, name, box.ID, action == "attach")
 	}
 	if windowErr != nil {
 		err := fmt.Errorf("cannot open Herdr: %w. Check hbox status %s or hbox shell %s", windowErr, name, name)

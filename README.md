@@ -163,11 +163,16 @@ existing sandboxes unchanged. Updating the plugin alone cannot change policy.
 | RubyGems | `/usr/local/bin/ruby` | `rubygems.org`, `index.rubygems.org` |
 | Go modules | `/usr/local/go/bin/go` | `proxy.golang.org`, `sum.golang.org` |
 
-hbox sets `NODE_EXTRA_CA_CERTS` when starting Codex so Node.js and npm
-trust the sandbox's OpenShell certificate authority (CA). If the variable
-is missing in your shell (including `hbox shell NAME` or an older session),
-run `export NODE_EXTRA_CA_CERTS=/run/openshell-supervisor-ca/material/ca.crt`
-in the same shell before running npm.
+hbox starts Herdr with the certificate authority (CA) environment provided
+by OpenShell. Newly started Herdr servers pass those values to both Codex
+and the separate Bash session. A running Herdr server keeps the environment
+it started with. If another client restarts Herdr first, it may lose those
+values. Reconnecting with hbox leaves live terminals alone.
+For TLS errors in an affected session, check the relevant CA
+variable in the failing terminal, such as `NODE_EXTRA_CA_CERTS` for npm,
+against its value in OpenShell `sandbox exec`. For an affected command, use
+the current OpenShell value if its CA file is readable. Keep TLS verification
+enabled.
 
 Use `npm install --no-audit` because the audit sends a POST. Choose
 `ghcr.io/zewelor/codex:latest-full` for Go. Ruby requires a compatible
@@ -308,6 +313,12 @@ reacquires it and checks the sandbox ID before deletion.
 `hbox attach demo` and bare `hbox` on an existing worktree session show the
 live terminal or, after Codex exits, the saved output and exit status.
 Reconnecting never starts Codex or resends a task.
+
+OpenShell keeps the sandbox running independently of your laptop, Codex
+and Herdr. After Codex exits, you can still open the separate Bash and
+collect work. If Herdr is unavailable, you can collect through OpenShell
+while the sandbox is `Ready` and edits have stopped. Use `hbox status NAME`
+to check a stopped or failed sandbox.
 
 Check `hbox status demo` for the sandbox and terminal states. Codex can
 finish a turn and stay open for follow-ups. A live terminal alone doesn't
@@ -717,6 +728,21 @@ Before switching an existing installation, compare both versions on a disposable
 repository and sandbox. Check login, device selection, Bash signals and detach,
 reconnection, collection with and without commits, cancelled deletion and confirmed removal of the
 sandbox, disk and device.
+
+For Herdr startup changes, use a fresh disposable OpenShell sandbox. Start
+real Codex and a separate Bash, then compare their CA values with
+OpenShell `sandbox exec`. Check `NODE_EXTRA_CA_CERTS`, `DENO_CERT`,
+`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and
+`GIT_SSL_CAINFO`. Include a harmless extra test variable in the OpenShell
+process environment and confirm it is absent in both terminals.
+Check `HOME`, `PATH`, `SHELL`, `CODEX_HOME` and
+`SQLITE_TMPDIR` against the image's runtime settings. From the terminals,
+verify npm, Python Requests, pip, uv and Go with TLS verification enabled.
+Disconnect and reattach, exit Codex, then collect through Git with Bash
+still available. In disposable fixtures, test `status`, `shell` and `attach`
+as the first contact after stopping Herdr. Verify an already running Herdr
+server keeps its environment. With Herdr stopped and edits finished, also
+check that collection succeeds without starting it.
 
 The [login helper](cmd/hbox/prepare-auth.sh) is distributed unchanged from
 [OpenShell](https://github.com/ai-openshell/openshell/blob/v0.1.12/scripts/agents/runtime/harnesses/codex/prepare-auth.sh)

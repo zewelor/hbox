@@ -73,7 +73,18 @@ type listedTerminal struct {
 
 func (gw gateway) terminals(ctx context.Context, name string, flags ...string) (map[string]listedTerminal, error) {
 	var list struct{ Terminals []listedTerminal }
-	cmd := gw.remote(ctx, name, "hc", "ls", "--json")
+	// An implicit start by hc ls loses OpenShell's CA settings. Start explicitly
+	// without passing provider credentials to every terminal. A running core
+	// keeps its environment and terminals.
+	cmd := gw.remote(ctx, name, "bash", "-ec", `
+vars=()
+for key in HOME PATH SHELL CODEX_HOME SQLITE_TMPDIR \
+    NODE_EXTRA_CA_CERTS DENO_CERT SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO; do
+    if [[ -v $key ]]; then vars+=("$key=${!key}"); fi
+done
+env -i "${vars[@]}" hc server start >/dev/null
+exec "$@"
+`, "hbox", "hc", "ls", "--json")
 	cmd.Args = append(cmd.Args, flags...)
 	if err := data(cmd, &list); err != nil {
 		return nil, err
@@ -119,15 +130,16 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 	if err := execute(init); err != nil {
 		return err
 	}
-	if err := gw.machine(name, false); err != nil {
-		return err
-	}
 	var flags []string
 	if prompt != "" {
 		flags = append(flags, "--all")
 	}
 	live, err := gw.terminals(context.Background(), name, flags...)
 	if err != nil {
+		return err
+	}
+	// Registering a machine can itself start the remote core.
+	if err := gw.machine(name, false); err != nil {
 		return err
 	}
 	start := func(program string, args ...string) error {
@@ -147,11 +159,7 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 	}
 	if _, ok := live["codex"]; spawn != nil && !ok {
 		fmt.Fprintf(os.Stderr, "Starting a new Codex process on %s.\n", name)
-		// Node uses its own trust store by default, even with SSL_CERT_FILE set.
-		args := []string{"env",
-			"SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt",
-			"NODE_EXTRA_CA_CERTS=/run/openshell-supervisor-ca/material/ca.crt",
-			"SQLITE_TMPDIR=/tmp", "codex", "--no-daemon", "--approve-for-me"}
+		args := []string{"codex", "--no-daemon", "--approve-for-me"}
 		if prompt != "" {
 			args = append(args, "--", prompt)
 		}
