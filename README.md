@@ -141,6 +141,20 @@ hbox --help
 For existing installations, see [update or roll back](GUIDE.md#update-or-roll-back).
 [Zsh completion](GUIDE.md#zsh-completion) is optional.
 
+### Fresh Codex profiles
+
+When hbox creates `/sandbox/.codex/config.toml`, it trusts `/sandbox/work`
+and then runs the image's optional `/usr/local/bin/codex-setup` once,
+before preparing login or starting the agent. The hook takes no arguments
+and runs with `HOME=/sandbox` and `CODEX_HOME=/sandbox/.codex`. Images can
+use it to enable bundled plugins offline. hbox skips setup if the hook is
+absent or the config already exists.
+
+If setup fails, hbox stops before sending the prompt. Inspect the retained
+sandbox with `hbox shell NAME`. Setup may have left a partial profile, and
+`hbox attach NAME` cannot retry it. After fixing the cause, run
+`hbox spawn` with a new name and the original inputs.
+
 ### Network access
 
 OpenShell restricts outbound traffic. The default [policy](cmd/hbox/policy.yaml)

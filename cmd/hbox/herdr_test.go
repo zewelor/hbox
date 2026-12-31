@@ -135,7 +135,7 @@ func setupSession(test *testing.T) *fixture {
 	t.env["BOX"] = strings.Replace(managedBox, "one", uid, 1)
 	t.env["MODE"] = "new"
 	tool(t, "openshell", withLaunchLabel+`case "$*" in
- *"sandbox create"*) ;;
+ *"sandbox create"*) [[ "$*" == *" --env CODEX_HOME=/sandbox/.codex "* ]];;
  *"sandbox get"*) echo "$BOX";;
  *"ssh-config"*) `+sshConfig+`;;
  *"mkdir -p /sandbox/work") ;;
@@ -146,7 +146,12 @@ func setupSession(test *testing.T) *fixture {
     elif [[ "$MODE" == existing || "$MODE" == exiting || -f "$HOME/codex.args" ]]; then echo '{"terminals":[{"name":"codex","address":"t7","state":"live"}]}'
     elif [[ -f "$HOME/shell" ]]; then echo '{"terminals":[{"name":"shell","state":"live"}]}'
     else echo '{"terminals":[]}'; fi;;
- *CODEX_AUTH_ACCESS_TOKEN*) ;;
+ *CODEX_AUTH_ACCESS_TOKEN*)
+    # Run the real profile setup and login helper with a fake gateway handle.
+    export CODEX_HOME="$HOME/sandbox/.codex" CODEX_AUTH_ACCESS_TOKEN=openshell:resolve:fixture
+    while [[ "$1" != -- ]]; do shift; done; shift
+    set -- "${@//\/sandbox/"$HOME"/sandbox}"
+    exec "${@//\/usr\/local\/bin\/codex-setup/"$HOME"/image/codex-setup}";;
  *) exit 99;;
 esac`)
 	tool(t, "herdr-core", `case "$*" in
@@ -184,7 +189,7 @@ func TestShellExec(test *testing.T) {
 	if strings.Count(calls, "herdr-core run") != 1 {
 		t.Fatal(calls)
 	}
-	excludes(t, calls, "CODEX_AUTH_ACCESS_TOKEN", "sheprd", "--name codex")
+	excludes(t, calls, "CODEX_AUTH_ACCESS_TOKEN", "codex-setup", "sheprd", "--name codex")
 }
 
 func TestShellFailure(test *testing.T) {
@@ -205,7 +210,7 @@ func TestAttachExisting(test *testing.T) {
 	check(t, out, "attached\n")
 	calls := read(t, "calls")
 	contains(t, calls, "herdr-core attach --history 1000 hbox-demo/t7\n")
-	excludes(t, calls, "sheprd", "herdr-core run", "CODEX_AUTH_ACCESS_TOKEN")
+	excludes(t, calls, "sheprd", "herdr-core run", "CODEX_AUTH_ACCESS_TOKEN", "codex-setup")
 }
 
 func TestAttachFinished(test *testing.T) {
@@ -239,6 +244,70 @@ func TestAttachMissingOrAmbiguous(test *testing.T) {
 			_, msg := cli(t, "", 1, "attach", "demo")
 			contains(t, msg, "hbox status demo", "hbox shell demo")
 			excludes(t, read(t, "calls"), "herdr-core run", "herdr-core attach", "herdr-core read", "CODEX_AUTH_ACCESS_TOKEN")
+		})
+	}
+}
+
+func TestSpawnCodexSetup(test *testing.T) {
+	test.Parallel()
+	const existing = "model = \"custom\"\n[plugins.\"custom@example\"]\nenabled = false\n"
+	for _, tc := range []struct {
+		name     string
+		config   string
+		auth     string
+		hasSetup bool
+		wantExit int
+	}{
+		{name: "fresh", hasSetup: true},
+		{name: "existing config", hasSetup: true, config: existing},
+		{name: "existing login", hasSetup: true, auth: "existing"},
+		{name: "image without setup"},
+		{name: "setup fails", hasSetup: true, wantExit: 1},
+	} {
+		test.Run(tc.name, func(test *testing.T) {
+			t := setupSession(test)
+			const config = "sandbox/.codex/config.toml"
+			if tc.config != "" {
+				put(t, config, tc.config)
+			}
+			if tc.auth != "" {
+				put(t, "sandbox/.codex/auth.json", tc.auth)
+			}
+			if tc.hasSetup {
+				tool(t, "image/codex-setup", `
+[[ "$HOME" == "$PWD/sandbox" && "$CODEX_HOME" == "$HOME/.codex" ]]
+[[ $# == 0 && ! -e codex.args ]]
+cat "$CODEX_HOME/config.toml" >> setup.calls
+if [[ -f fail ]]; then echo "image setup error" >&2; exit 42; fi`)
+			}
+			if tc.wantExit != 0 {
+				put(t, "fail", "")
+			}
+			out, stderr := cli(t, "", tc.wantExit, "spawn", "--empty", "demo", "review")
+			if tc.wantExit != 0 {
+				contains(t, stderr, "image setup error", "codex-setup", "hbox shell demo", "hbox spawn")
+				excludes(t, out, "hbox attach")
+				absent(t, "codex.args")
+				absent(t, "sandbox/.codex/auth.json")
+			} else {
+				checkMessage(t, "review")
+			}
+			absent(t, ".codex/config.toml")
+			if tc.auth != "" {
+				check(t, read(t, "sandbox/.codex/auth.json"), tc.auth)
+			} else if tc.wantExit == 0 {
+				contains(t, read(t, "sandbox/.codex/auth.json"), "openshell:resolve:fixture")
+			}
+			if tc.config != "" {
+				check(t, read(t, config), tc.config)
+				absent(t, "setup.calls")
+				return
+			}
+			trust := "[projects.\"" + t.home + "/sandbox/work\"]\ntrust_level = \"trusted\"\n"
+			check(t, read(t, config), trust)
+			if tc.hasSetup {
+				check(t, read(t, "setup.calls"), trust)
+			}
 		})
 	}
 }
