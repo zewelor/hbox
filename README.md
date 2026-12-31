@@ -155,9 +155,17 @@ creating a sandbox. The `codex-chatgpt` provider adds access to `chatgpt.com`
 for Codex over HTTPS. The embedded `codex_services` rule allows the Codex binary
 to open a WebSocket and send text frames at `chatgpt.com/backend-api/codex/responses`.
 OpenShell 0.1.15 or newer lets Codex fall back to HTTPS POST on the same URL
-through the provider. The rule also covers additional OpenAI and GitHub
-endpoints. Each destination also needs a route through the cluster
-network and any upstream proxy.
+through the provider. Each destination also needs a route through the
+cluster network and any upstream proxy.
+
+Codex and tools it launches can read the GitHub API (`api.github.com`) and
+raw files (`raw.githubusercontent.com`). On `github.com`, the policy allows
+only `GET` and `HEAD` for release assets under `/OWNER/REPO/releases/download/TAG/`
+or `/OWNER/REPO/releases/latest/download/`. Allow `release-assets.githubusercontent.com`
+through the proxy too, since GitHub redirects downloads there. hbox supplies
+no GitHub credentials. Keep private data out of URLs and logs. Adding proxy
+routes can also enable API and raw file access in existing sandboxes whose
+policies already allow those hosts.
 
 Every new sandbox allows read-only HTTPS requests to these public sources
 for its lifetime, even when the laptop is offline. Updating the launcher leaves
@@ -775,8 +783,25 @@ It checks every unique prefix of the subcommands. This small, finite
 set is cheaper to enumerate than to sample randomly. Update the list in
 [`completion.zsh`](cmd/hbox/testdata/completion.zsh) when adding commands.
 
-For registry policy changes, run `openshell policy lint cmd/hbox/policy.yaml`.
+For network policy changes, run `openshell policy lint cmd/hbox/policy.yaml`.
 Use a fresh disposable sandbox with the new policy and no policy updates.
+For GitHub changes, have Codex run these checks inside the sandbox. The
+first two requests and all three release downloads should succeed. Check the
+last two requests separately in `openshell logs NAME`. Require an explicit
+policy denial for the repository page and for the empty POST to the same
+asset that allowed GET. An HTTP error from GitHub does not prove enforcement.
+
+```sh
+curl -fsS -o /dev/null https://api.github.com/repos/zewelor/hbox
+curl -fsS -o /dev/null https://raw.githubusercontent.com/zewelor/hbox/main/README.md
+curl -fsSL -o /dev/null https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-checksums.txt
+curl -fsSL -o /dev/null https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/v5.7.1/checksums.txt
+curl -fsSL -o /dev/null https://github.com/mikefarah/yq/releases/latest/download/checksums
+curl -I https://github.com/zewelor/hbox
+curl -q -X POST -o /dev/null https://github.com/mikefarah/yq/releases/latest/download/checksums
+```
+
+For registry changes, use the following checks.
 Check the executable paths in [Network access](#network-access) and try
 these downloads from a temporary directory with the matching tools installed.
 

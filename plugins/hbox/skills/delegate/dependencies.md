@@ -24,6 +24,13 @@ add temporary access for a covered download. Older launchers, existing
 sessions and different binary paths can have different access. Cargo needs
 separate access. Use `npm install --no-audit` for npm.
 
+For a required public tool, Codex and its child processes can read the GitHub
+API, raw files and release assets when the gateway routes those hosts.
+Prefer a pinned release and verify its checksum or signature before use.
+Follow release redirects to `release-assets.githubusercontent.com`. Keep
+signed URLs and tokens out of logs. This access does not cover Git clones
+or uploads. Check the actual denial before requesting any extra access.
+
 If the project needs another Python version, include these steps in the
 remote task. If the project requires system Python (`only-system`), report
 the missing version instead of overriding that requirement.

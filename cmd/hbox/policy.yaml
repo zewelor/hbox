@@ -38,6 +38,19 @@ network_policies:
         protocol: rest
         access: read-only
         enforcement: enforce
+      - host: github.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          # GET includes HEAD. Require a tag and asset, allowing slashes in the tag.
+          - allow: { method: GET, path: "/*/*/releases/download/*/**/*" }
+          - allow: { method: GET, path: "/*/*/releases/latest/download/*" }
+      - host: release-assets.githubusercontent.com
+        port: 443
+        protocol: rest
+        access: read-only
+        enforcement: enforce
   npm:
     binaries:
       - path: /usr/local/bin/node
