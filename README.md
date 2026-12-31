@@ -135,11 +135,18 @@ In a partial clone, creating the bundle can fetch missing objects from
 the remote. Use `GIT_NO_LAZY_FETCH=1 hbox spawn NAME` to stop the upload
 if Git needs those objects.
 
-hbox starts interactive sessions with `codex --no-daemon --approve-for-me`.
-**Approve for me** uses `workspace-write` and sends approval
-requests to an automatic reviewer that can approve or deny them. OpenShell
-restrictions still apply. Reconnecting leaves a running process and its settings
-unchanged.
+hbox relies on OpenShell for isolation. Inside the sandbox, Codex can access
+files outside `/sandbox/work` and use the network wherever OpenShell allows.
+An automatic reviewer can approve or deny eligible requests, but ordinary
+commands run without review. Crossing the workspace boundary alone no longer
+triggers a request. Only run projects you trust.
+
+hbox starts new Codex processes with the following command. Reconnecting
+keeps the running process and its settings.
+
+```sh
+codex --no-daemon --sandbox danger-full-access --ask-for-approval on-request -c approvals_reviewer=auto_review
+```
 
 ### Network access
 
@@ -684,12 +691,12 @@ fails, preserve the sandbox for inspection.
 [setup commands](#1-check-the-prerequisites). If your deployment uses port
 forwarding, restart the tunnel in a separate terminal.
 
-**Codex reports a `bwrap` error even when reading a file.**
-[OpenShell](https://github.com/ai-openshell/openshell/blob/v0.1.12/docs/security/best-practices.mdx#L239)
-can block `CLONE_NEWUSER`, which [Codex](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/linux-sandbox/src/bwrap.rs#L352-L356)
-needs to create a user namespace for its inner sandbox. Codex may request a
-retry, which the automatic reviewer can decline. If Codex asks you directly,
-review the exact command and grant one-time approval only if it is safe to run.
+**An older session reports a `bwrap` error even when reading a file.**
+The old `--approve-for-me` preset enables Codex's inner sandbox.
+[OpenShell](https://github.com/ai-openshell/openshell/blob/v0.1.15/docs/security/best-practices.mdx)
+blocks the user namespaces that [Bubblewrap needs](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/linux-sandbox/src/bwrap.rs#L318).
+Preserve your work and start a fresh session with the updated hbox.
+Attaching to the old session keeps its original permissions.
 
 **Interrupted upload.** If you used `--input`, first
 [confirm the original sandbox ID](#send-input-files). Run `hbox shell demo`.

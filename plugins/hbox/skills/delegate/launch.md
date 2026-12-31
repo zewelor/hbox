@@ -100,6 +100,9 @@ expected tests. Give Codex these instructions.
 - Verify uncertain requirements through the authorized workflow before
   expensive work, including required services, runtime mode and checkout access.
   Respect isolation and network policy. Never request host sockets or privileged mode.
+- Keep project edits in `/sandbox/work`. Respect approval denials and report
+  blocked steps. OpenShell enforces isolation even when Codex has full access
+  inside the sandbox.
 - Promptly report failed or unverified requirements and affected work.
   Skip dependent steps and unavailable optional tools. Continue independent work.
 - For a required download failure, immediately report the package and version,
@@ -111,10 +114,6 @@ expected tests. Give Codex these instructions.
 
 If `hbox collect --help` lacks “uncommitted work”,
 ask Codex to commit the changes and leave a clean tree for that older CLI.
-Include the following instruction in the prompt.
-
-"If bwrap blocks a required command, request approval for that command
-through Codex's automatic reviewer. Respect a denial and report the blocker."
 
 Give the user the launch HEAD, an unused name and `hbox status NAME`.
 Use up to 63 lowercase letters, digits and internal hyphens, starting with

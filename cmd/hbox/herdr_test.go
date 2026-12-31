@@ -254,7 +254,7 @@ func TestSpawnBackground(test *testing.T) {
 	}
 	contains(t, calls, "sandbox ssh-config -g dev-west --workspace default demo")
 	absent(t, entry)
-	contains(t, calls, "herdr-core run --bg --no-parent --on hbox-demo --cwd /sandbox/work --name codex -- codex --no-daemon --approve-for-me\n")
+	contains(t, calls, "herdr-core run --bg --no-parent --on hbox-demo --cwd /sandbox/work --name codex -- codex --no-daemon --sandbox danger-full-access --ask-for-approval on-request -c approvals_reviewer=auto_review\n")
 	excludes(t, calls, "--name shell", "herdr-core attach", "sheprd")
 }
 
@@ -284,7 +284,7 @@ func TestNamedPrompt(test *testing.T) {
 
 func checkMessage(t *fixture, task string) {
 	t.Helper()
-	check(t, read(t, t.home+"/codex.args"), "codex\x00--no-daemon\x00--approve-for-me\x00--\x00"+task+"\x00")
+	check(t, read(t, t.home+"/codex.args"), "codex\x00--no-daemon\x00--sandbox\x00danger-full-access\x00--ask-for-approval\x00on-request\x00-c\x00approvals_reviewer=auto_review\x00--\x00"+task+"\x00")
 }
 
 func TestMessageWithExistingTerminal(test *testing.T) {

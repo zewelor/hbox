@@ -96,7 +96,11 @@ unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
 	}
 	if _, ok := live["codex"]; !ok {
 		fmt.Fprintf(os.Stderr, "Starting a new Codex process on %s.\n", name)
-		args := []string{"codex", "--no-daemon", "--approve-for-me"}
+		// OpenShell blocks the user namespaces required by Codex's workspace sandbox.
+		args := []string{
+			"codex", "--no-daemon", "--sandbox", "danger-full-access",
+			"--ask-for-approval", "on-request", "-c", "approvals_reviewer=auto_review",
+		}
 		if prompt != "" {
 			args = append(args, "--", prompt)
 		}

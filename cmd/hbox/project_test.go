@@ -727,7 +727,7 @@ func TestRemoteProject(test *testing.T) {
    exec "$@";;
  *) exit 99;;
 esac`)
-	tool(t, "codex", `[[ "$#" == 4 && "$*" == "--no-daemon --approve-for-me -- Update the file and commit." ]]
+	tool(t, "codex", `[[ "$#" == 9 && "$*" == "--no-daemon --sandbox danger-full-access --ask-for-approval on-request -c approvals_reviewer=auto_review -- Update the file and commit." ]]
 [[ $(cat file) == original ]]
 [[ $(cat "$HOME/sandbox/inputs/notes") == instructions ]]
 printf changed > file
