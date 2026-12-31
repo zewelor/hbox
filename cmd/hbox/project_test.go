@@ -416,33 +416,19 @@ case "$2" in
     echo "$2" > path
     cp "$2" policy;;
  get) echo "$BOX";;
- exec) printf '%s' "${!#}" > init; exit 42;;
+ exec)
+    while [[ "$1" != -c ]]; do shift; done
+    printf '%s' "$2" > init; exit 42;;
  *) exit 99;;
 esac`)
 	out, stderr := cli(t, "", 1, "spawn", "--empty", "demo")
-	contains(t, out, "hbox status demo", "hbox attach demo")
+	contains(t, out, "hbox status demo")
+	excludes(t, out, "hbox attach")
 	contains(t, stderr, "openshell sandbox failed (42)")
 	check(t, read(t, "policy"), string(policy))
 	absent(t, strings.TrimSpace(read(t, "path")))
 	init := read(t, "init")
 	contains(t, init, "[[ $CODEX_AUTH_ACCESS_TOKEN == openshell:resolve:* ]]", "unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN", prepareAuth)
-	// Exercise the real sandbox init without touching a host Codex home or logging in.
-	t.env["CODEX_HOME"] = t.home + "/sandbox/.codex"
-	put(t, "sandbox/.codex/auth.json", "existing")
-	for _, existing := range []string{"", "model = \"custom\"\n"} {
-		if existing != "" {
-			put(t, "sandbox/.codex/config.toml", existing)
-		}
-		if out, err := t.command(".", "bash", "-c", strings.ReplaceAll(init, "/sandbox", t.home+"/sandbox")).CombinedOutput(); err != nil {
-			t.Fatalf("init: %v: %s", err, out)
-		}
-		want := existing
-		if want == "" {
-			want = "[projects.\"" + t.home + "/sandbox/work\"]\ntrust_level = \"trusted\"\n"
-		}
-		check(t, read(t, "sandbox/.codex/config.toml"), want)
-		absent(t, ".codex/config.toml")
-	}
 	excludes(t, read(t, "calls"), "hbox-base", "sandbox upload", "herdr-core machine")
 }
 

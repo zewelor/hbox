@@ -347,7 +347,6 @@ List sandbox images for hbox --variant NAME or hbox spawn --variant NAME.
 			return err
 		}
 		fmt.Println("Check with: hbox status", name)
-		fmt.Println("Reconnect with: hbox attach", name)
 	}
 	var terms map[string]listedTerminal
 	switch action {

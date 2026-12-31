@@ -95,7 +95,10 @@ Do not repeat spawn.
 ## Prepare the prompt and launch
 
 Prepare one secret-free prompt with scope, constraints, requirements and
-expected tests. Give Codex these instructions.
+expected tests. On a fresh profile, the image can enable bundled plugins
+through `/usr/local/bin/codex-setup`. If a skill is required, ask remote
+Codex to verify it is available before starting dependent work.
+Give Codex these instructions.
 
 - Verify uncertain requirements through the authorized workflow before
   expensive work, including required services, runtime mode and checkout access.
@@ -127,7 +130,12 @@ Launch named sessions sequentially because hbox locks local updates.
 Remote tasks can run in parallel.
 
 Record and share the uploaded base SHA (printed snapshot if created,
-otherwise launch HEAD). Spawn returns after starting interactive Codex
+otherwise launch HEAD). If `codex-setup` fails before Codex starts, report
+the error and retained sandbox, suggest `hbox shell NAME` for inspection
+and stop. Attach cannot retry setup. After the cause is fixed, get user
+approval before launching under a new name.
+
+On success, spawn returns after starting interactive Codex
 in the background. Report warnings and share `hbox attach NAME` for
 interactive access. If the connection drops, inspect the same session.
 Never repeat the launch.

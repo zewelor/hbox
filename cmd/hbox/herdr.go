@@ -75,14 +75,20 @@ export HOME=/sandbox
 mkdir -p /sandbox/work "$CODEX_HOME"
 if [[ ! -e "$CODEX_HOME/config.toml" ]]; then
     printf '%s\n' '[projects."/sandbox/work"]' 'trust_level = "trusted"' > "$CODEX_HOME/config.toml"
+    if [[ -e /usr/local/bin/codex-setup ]] && ! /usr/local/bin/codex-setup; then
+        echo "codex-setup failed. Codex did not start. Inspect with hbox shell $1." >&2
+        echo 'Attach cannot retry setup. After fixing the cause, use hbox spawn with a new name.' >&2
+        exit 1
+    fi
 fi
 if [[ -s "$CODEX_HOME/auth.json" ]]; then exit 0; fi
 [[ $CODEX_AUTH_ACCESS_TOKEN == openshell:resolve:* ]]
 unset CODEX_AUTH_ID_TOKEN CODEX_AUTH_REFRESH_TOKEN
-`+prepareAuth)
+`+prepareAuth, "setup", name)
 	if err := execute(init); err != nil {
 		return err
 	}
+	fmt.Println("Reconnect with: hbox attach", name)
 	var flags []string
 	if prompt != "" {
 		flags = append(flags, "--all")
