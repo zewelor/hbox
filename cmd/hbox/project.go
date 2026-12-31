@@ -278,8 +278,8 @@ func checkLocalStatus(ctx context.Context) bool {
 
 func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sandboxInfo, error) {
 	var box sandboxInfo
-	var image string
-	if opts.image == "" {
+	image := opts.image
+	if image == "" {
 		var err error
 		image, err = variantImage(ctx, cmp.Or(opts.variant, defaultVariant))
 		if err != nil {
@@ -402,13 +402,6 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 	id, err := accountID()
 	if err != nil {
 		return box, err
-	}
-	if opts.image != "" {
-		image, err = output(commandContext(ctx, "skopeo", "inspect", "--no-tags",
-			"--format", "{{.Name}}@{{.Digest}}", "docker://"+opts.image))
-		if err != nil {
-			return box, err
-		}
 	}
 	path := filepath.Join(tmp, "policy.yaml")
 	if err := os.WriteFile(path, policy, 0600); err != nil {

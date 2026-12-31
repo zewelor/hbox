@@ -379,9 +379,26 @@ Choose one of `--variant` and `--image`. For a custom image use
 hbox spawn demo --size L --image registry.example.org/team/codex:go
 ```
 
-With `--image`, hbox uses local skopeo to resolve a tag or digest before
-creating the sandbox. Use a trusted registry image with the tools listed under
+hbox passes `--image` unchanged to OpenShell. Use a trusted image with an
+explicit registry (a dotted host, `localhost` or a host with a port).
+For Docker Hub, include `docker.io/` and the namespace. Your image must
+include the tools listed under
 [prerequisites](#1-check-the-prerequisites).
+
+- With a tag or no explicit version, the gateway selects the image. A node
+  may reuse a cached image after a tag moves. The requested tag alone does
+  not tell you which digest ran.
+- To pin a version, use `registry.example.org/team/codex@sha256:DIGEST` with
+  64 lowercase hex digits. Choose an image index for multiple architectures
+  or a manifest matching the gateway node.
+
+The gateway needs pull access, including credentials for private images.
+hbox does no local registry lookup. Missing images, access errors and
+platform mismatches can surface during sandbox creation.
+Local paths, archive files and transport prefixes are unsupported. OpenShell
+can treat even a registry reference ending in `.tar`, `.tar.gz` or `.tgz` as
+a local archive, so hbox rejects these suffixes regardless of case.
+
 Existing sandboxes keep their image and limits.
 
 ## Setup
@@ -390,7 +407,7 @@ Existing sandboxes keep their image and limits.
 
 | Component | Requirement |
 | --- | --- |
-| Local machine | Linux, Git, coreutils (including `stat` and GNU `env`), OpenSSH and `herdr-core`. Custom images require skopeo. |
+| Local machine | Linux, Git, coreutils (including `stat` and GNU `env`), OpenSSH and `herdr-core`. |
 | OpenShell | Gateway and supervisor 0.1.15 or newer, matching CLI and exactly one registered gateway profile, active and using HTTPS with mutual TLS (mTLS) in workspace `default` |
 | Authentication | A `codex-chatgpt` provider with a separately authorized ChatGPT session and your account UUID |
 | Sandbox | Access to the selected registry image, such as a [Codex variant](https://github.com/users/zewelor/packages/container/package/codex), and support for the [sandbox policy](cmd/hbox/policy.yaml) |
@@ -690,7 +707,7 @@ If Herdr reports an unrelated machine using `hbox-NAME`, inspect
 
 Run these required offline checks on Linux with Go, Git, Bash, jq, coreutils, golangci-lint, Zsh,
 `flock` and `script` from util-linux. The tests use temporary homes and Git repositories, and simulate
-OpenShell, skopeo and Herdr. They require no gateway or credentials.
+OpenShell and Herdr. They require no gateway or credentials.
 Use the golangci-lint release pinned in [Verify](.github/workflows/verify.yaml).
 With mise, run `mise x golangci-lint@VERSION -- golangci-lint run` with that
 version in place of the last command below. Before working offline, run
