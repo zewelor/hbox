@@ -298,13 +298,9 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 		return box, err
 	}
 	bundle := filepath.Join(tmp, "project.bundle")
-	args := []string{"--name", name, "--label", label}
 	// A name can be reused between create and the first lookup by name.
-	var launch string
-	if len(inputs) > 0 {
-		launch = rand.Text()
-		args = append(args, "--label", "hbox-launch="+launch)
-	}
+	launch := rand.Text()
+	args := []string{"--name", name, "--label", label, "--label", "hbox-launch=" + launch}
 	source := "HEAD"
 	var base, snapshot string
 	if !opts.empty {
@@ -440,10 +436,10 @@ func (gw gateway) spawn(ctx context.Context, name string, opts spawnOptions) (sa
 	if box.ID == "" {
 		return box, fmt.Errorf("%s: missing sandbox ID", name)
 	}
+	if box.Labels["hbox-launch"] != launch {
+		return box, fmt.Errorf("%s: Sandbox changed before setup. Launch cancelled", name)
+	}
 	if len(inputs) > 0 {
-		if box.Labels["hbox-launch"] != launch {
-			return box, fmt.Errorf("%s: Sandbox changed before transfer. Upload cancelled", name)
-		}
 		// Interrupts preserve the signal exit code without printing a transfer error.
 		fmt.Printf("Transfer target: %s on %s (ID %s).\n", name, gw, box.ID)
 	}
