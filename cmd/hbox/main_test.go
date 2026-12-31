@@ -113,6 +113,17 @@ const testFullImage = "ghcr.io/zewelor/codex@sha256:cccccccccccccccccccccccccccc
 
 const managedBox = `{"id":"one","phase":"Ready","labels":{"managed-by":"hbox"}}`
 
+// For OpenShell stubs that return a fixed BOX, echo the launch label only after create.
+const withLaunchLabel = `
+if [[ "$2" == create ]]; then
+    for arg do case "$arg" in
+        hbox-launch=*) echo "${arg#*=}" > "$HOME/launch";;
+    esac; done
+elif [[ "$2" == get && -f "$HOME/launch" ]]; then
+    BOX=$(jq --arg launch "$(<"$HOME/launch")" '.labels["hbox-launch"] = $launch' <<< "$BOX")
+fi
+`
+
 func setup(test *testing.T) *fixture {
 	test.Helper()
 	home := test.TempDir()

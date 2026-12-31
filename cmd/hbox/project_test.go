@@ -408,7 +408,7 @@ func TestEmptySpawn(test *testing.T) {
 	t := setup(test)
 	t.env["CODEX_ACCOUNT_ID"] = ""
 	put(t, "config/openshell/hbox-account-id", "0000000000004000800000000000000A\n")
-	tool(t, "openshell", `
+	tool(t, "openshell", withLaunchLabel+`
 case "$2" in
  create)
     [[ "$CODEX_ACCOUNT_ID" == 00000000-0000-4000-8000-00000000000a ]]
@@ -487,15 +487,15 @@ func TestSpawnChecksDestination(test *testing.T) {
 	git(t, ".", "init", "-q")
 	git(t, ".", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base", "--allow-empty")
 	base := git(t, ".", "rev-parse", "HEAD")
-	tool(t, "openshell", `case "$2" in
+	tool(t, "openshell", withLaunchLabel+`case "$2" in
  create) ;;
  get) echo "$BOX";;
  *) exit 99;;
 esac`)
-	for _, tc := range []struct{ name, id, base string }{
-		{"missing ID", "", base},
-		{"missing base", "one", ""},
-		{"different base", "one", strings.Repeat("a", 40)},
+	for _, tc := range []struct{ name, id, base, want string }{
+		{"missing ID", "", base, "missing sandbox ID"},
+		{"missing base", "one", "", "sandbox base does not match"},
+		{"different base", "one", strings.Repeat("a", 40), "sandbox base does not match"},
 	} {
 		t.Run(tc.name, func(test *testing.T) {
 			t := t.subtest(test)
@@ -504,29 +504,36 @@ esac`)
 			_, stderr := cli(t, "", 1, "spawn", "demo")
 			contains(t, read(t, "calls"), "sandbox get")
 			excludes(t, read(t, "calls"), "sandbox upload", "sandbox exec")
-			contains(t, stderr, "demo")
+			contains(t, stderr, "demo", tc.want)
 		})
 	}
 }
 
-func TestInputSandboxReplacedBeforeFirstLookup(test *testing.T) {
+func TestSpawnSandboxReplacedBeforeFirstLookup(test *testing.T) {
 	test.Parallel()
 	for _, tc := range []struct {
 		name, launch string
 		args         []string
 	}{
-		{"empty without label", "", []string{"spawn", "--empty", "--input", "report", "demo"}},
-		{"same project and base", "other-launch", []string{"spawn", "--input", "report", "demo"}},
+		{"local without label", "", []string{"spawn", "demo"}},
+		{"dirty", "other-launch", []string{"spawn", "--dirty", "demo"}},
+		{"remote", "other-launch", []string{"spawn", "org/demo", "demo"}},
+		{"empty", "other-launch", []string{"spawn", "--empty", "demo"}},
+		{"empty with input without label", "", []string{"spawn", "--empty", "--input", "report", "demo"}},
+		{"local with input", "other-launch", []string{"spawn", "--input", "report", "demo"}},
 	} {
 		test.Run(tc.name, func(test *testing.T) {
 			t := localSession(test)
 			put(t, "report", "private")
+			t.env["GIT_ALLOW_PROTOCOL"] = "file"
+			t.env["GIT_CONFIG_GLOBAL"] = t.home + "/.gitconfig"
+			git(t, ".", "config", "--global", "url.file://"+t.dir+".insteadOf", "https://github.com/org/demo.git")
 			// The first get sees another hbox sandbox under the same name.
 			t.env["REPLACEMENT_LAUNCH"] = tc.launch
 			out, msg := cli(t, "", 1, tc.args...)
 			contains(t, msg, "demo", "Sandbox changed")
 			excludes(t, out, "Transfer target:")
-			excludes(t, read(t, t.home+"/calls"), "sandbox upload", "sandbox exec", "herdr-core run")
+			excludes(t, read(t, t.home+"/calls"), "sandbox upload", "sandbox exec", "herdr-core")
 		})
 	}
 }
@@ -571,8 +578,11 @@ case "$2" in
  create) for arg do case "$arg" in
    hbox-project=*) echo "${arg#*=}" > project;;
    hbox-base=*) echo "${arg#*=}" > base;;
+   hbox-launch=*) echo "${arg#*=}" > launch;;
  esac; done; exit 0;;
- get) printf '{"id":"one","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s"}}' "$(cat base 2>/dev/null || echo "$BASE")" "$(cat project 2>/dev/null || :)"; exit 0;;
+ get) printf '{"id":"one","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s","hbox-launch":"%s"}}' \
+       "$(cat base 2>/dev/null || echo "$BASE")" "$(cat project 2>/dev/null || :)" "$(cat launch 2>/dev/null || :)"
+      exit 0;;
  exec) echo partial-bundle;;
 esac
 [[ "$2" == "$STAGE" ]]
@@ -644,15 +654,17 @@ case "$2" in
    project= dirty= base= launch= id=`+uid+`
    if [[ -f "$HOME/box-id" ]]; then id=$(<"$HOME/box-id"); fi
    if [[ -f "$HOME/launch" ]]; then launch=$(<"$HOME/launch"); fi
+   launch=${REPLACEMENT_LAUNCH-$launch}
+   if [[ -n "$launch" ]]; then launch=$(printf ',"hbox-launch":"%s"' "$launch"); fi
    if [[ ! -f "$HOME/base" ]]; then
-     printf '{"id":"%s","phase":"Ready","labels":{"managed-by":"hbox","hbox-launch":"%s"}}' "$id" "${REPLACEMENT_LAUNCH-$launch}"
+     printf '{"id":"%s","phase":"Ready","labels":{"managed-by":"hbox"%s}}' "$id" "$launch"
      exit 0
    fi
    base=$(<"$HOME/base")
    if [[ -f "$HOME/project" ]]; then project=$(<"$HOME/project"); fi
    if [[ -f "$HOME/dirty" ]]; then dirty=$(<"$HOME/dirty"); fi
-   printf '{"id":"%s","phase":"Ready","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s","hbox-dirty":"%s","hbox-launch":"%s"}}' \
-        "$id" "$base" "$project" "$dirty" "${REPLACEMENT_LAUNCH-$launch}";;
+   printf '{"id":"%s","phase":"Ready","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s","hbox-dirty":"%s"%s}}' \
+        "$id" "$base" "$project" "$dirty" "$launch";;
  ssh-config) `+sshConfig+`;;
  delete) exit "${DELETE_STATUS:-0}";;
  upload)

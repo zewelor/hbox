@@ -134,7 +134,7 @@ func setupSession(test *testing.T) *fixture {
 	t := setup(test)
 	t.env["BOX"] = strings.Replace(managedBox, "one", uid, 1)
 	t.env["MODE"] = "new"
-	tool(t, "openshell", `case "$*" in
+	tool(t, "openshell", withLaunchLabel+`case "$*" in
  *"sandbox create"*) ;;
  *"sandbox get"*) echo "$BOX";;
  *"ssh-config"*) `+sshConfig+`;;
@@ -307,7 +307,7 @@ func TestHerdrEnvironment(test *testing.T) {
 			t := setupSession(test)
 			// Run the actual remote command against a fresh hc. A first ls
 			// without an explicit start loses the supervisor environment.
-			tool(t, "openshell", `case "$2" in
+			tool(t, "openshell", withLaunchLabel+`case "$2" in
  get) echo "$BOX";;
  create) ;;
  ssh-config) `+sshConfig+`;;

@@ -213,9 +213,10 @@ hbox uploads the private copies as one directory under `/sandbox/.hbox-inputs`.
 It checks the filenames and every SHA-256 checksum before moving the complete
 directory to `/sandbox/inputs` and starting Codex. Both paths must be unused.
 
-For launches with inputs, hbox checks a random label set at creation before
-accepting the sandbox ID. It prints the sandbox name, gateway and ID before
-sending any files. Keep this line in case the transfer is interrupted.
+On every launch, hbox checks a random `hbox-launch` label set at creation
+before accepting the sandbox ID. With `--input`, it also prints the sandbox
+name, gateway and ID before sending any files. Keep this line in case the
+transfer is interrupted.
 Avoid reusing the name during launch. OpenShell selects the sandbox by name
 and it can change between an ID check and the next command.
 A failed transfer can leave partial files under `/sandbox/.hbox-inputs`.
