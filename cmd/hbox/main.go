@@ -22,7 +22,8 @@ const newSessionHelp = `New session options for hbox and hbox spawn:
   --dirty          Send the whole local Git worktree including non-ignored new files. Check files and history for secrets.
   --size SIZE      S (0.5 CPU, 1 GiB), M (1 CPU, 2 GiB, default), L (2 CPU, 8 GiB).
   --variant NAME   Use a pinned image from hbox images (default: ` + defaultVariant + `).
-  --image REF      Use a custom registry image by tag or digest. Requires skopeo.
+  --image REF      Pass registry.example.org/repo:tag unchanged to OpenShell.
+                   Tags can change. Pin with registry/repo@sha256:DIGEST.
                    Choose one of --variant and --image.
 
 Uploads include the original history even when git replace hides commits locally.`
@@ -251,6 +252,10 @@ List sandbox images for hbox --variant NAME or hbox spawn --variant NAME.
 	}
 	if spawn.variant != "" && spawn.image != "" {
 		usageError("--variant cannot be combined with --image")
+	}
+	if spawn.image != "" && !validImage(spawn.image) {
+		usageError("--image requires a registry image such as registry.example.org/repo:tag or " +
+			"registry.example.org/repo@sha256:DIGEST. Archive suffixes are unsupported.")
 	}
 	if spawn.dirty && (spawn.empty || spawn.repo != "") {
 		usageError("--dirty requires a local project")

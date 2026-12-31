@@ -544,7 +544,7 @@ func TestInterruptedTransfer(test *testing.T) {
 		stage, signal string
 		code          int
 	}{
-		{"inspect", "INT", 130},
+		{"create", "INT", 130},
 		{"upload", "INT", 130},
 		{"exec", "INT", 130},
 		{"upload", "TERM", 143},
@@ -579,7 +579,7 @@ case "$2" in
    hbox-project=*) echo "${arg#*=}" > project;;
    hbox-base=*) echo "${arg#*=}" > base;;
    hbox-launch=*) echo "${arg#*=}" > launch;;
- esac; done; exit 0;;
+ esac; done; [[ "$STAGE" == create ]] || exit 0;;
  get) printf '{"id":"one","labels":{"managed-by":"hbox","hbox-base":"%s","hbox-project":"%s","hbox-launch":"%s"}}' \
        "$(cat base 2>/dev/null || echo "$BASE")" "$(cat project 2>/dev/null || :)" "$(cat launch 2>/dev/null || :)"
       exit 0;;
@@ -588,8 +588,8 @@ esac
 [[ "$2" == "$STAGE" ]]
 `+interrupt)
 			args := []string{"spawn", "demo", "--dirty"}
-			if tc.stage == "inspect" {
-				tool(t, "skopeo", interrupt)
+			if tc.stage == "create" {
+				tool(t, "skopeo", "exit 4")
 				args = append(args, "--image", "registry.example.org/team/codex:dev")
 			}
 			if tc.stage == "exec" {
@@ -602,7 +602,7 @@ esac
 			if tc.stage == "exec" && tc.signal == "TERM" {
 				absent(t, "demo")
 			}
-			if tc.stage == "upload" {
+			if tc.stage != "exec" {
 				check(t, git(t, ".", "rev-parse", "refs/hbox-base/demo"), strings.TrimSpace(read(t, "base")))
 			} else {
 				check(t, git(t, t.home, "for-each-ref", "refs/hbox-base"), "")
@@ -1080,16 +1080,16 @@ func TestLocalPromptOptions(test *testing.T) {
 	t := localSession(test)
 	home := t.home
 	const task = "fix 'this'\n$(touch injected)"
-	const image = "registry.example.org:5000/team/codex"
-	pinned := image + "@sha256:" + strings.Repeat("b", 64)
-	tool(t, "skopeo", `[[ "${!#}" == "docker://`+image+`:dev" ]]; echo `+pinned)
-	out, stderr := cli(t, "", 0, "--size=l", "--image", image+":dev", task)
+	const image = "registry.example.org:5000/team/codex:dev"
+	tool(t, "skopeo", "exit 4")
+	out, stderr := cli(t, "", 0, "--size=l", "--image", image, task)
 	contains(t, out, "reachable history", "hbox status demo")
 	excludes(t, stderr, "Use --dirty")
-	contains(t, out, pinned, "CPU 2", "memory 8Gi")
+	contains(t, out, image, "CPU 2", "memory 8Gi")
 	checkMessage(t, task)
 	calls := read(t, home+"/calls")
-	contains(t, calls, "--from "+pinned+" --cpu 2 --memory 8Gi")
+	contains(t, calls, "--from "+image+" --cpu 2 --memory 8Gi")
+	excludes(t, calls, "skopeo")
 	contains(t, calls, "herdr-core attach --history 1000 hbox-demo/t7")
 	excludes(t, calls, "herdr-core send", "--name shell")
 

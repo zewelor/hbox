@@ -34,8 +34,15 @@ covering the task, dependency installation and required checks. Pass
 `--variant NAME` and announce the choice and reason. Report a stale cache
 warning. If discovery fails or no variant fits, explain the gap before launch.
 For older launchers, use the [image table](https://github.com/zewelor/codex-images#codex-with-ssh-and-remote-control)
-and pass the matching trusted tag with `--image` if supported. Check
-`command -v skopeo` before using `--image` and stop if it is unavailable.
+and pass the matching trusted tag with `--image` if supported.
+
+For `--image`, pass the requested trusted registry reference unchanged.
+Use an explicit registry and ensure the gateway has pull access.
+Tags can change or resolve to a cached image. If the user requires a fixed
+version, use a supplied `registry/repo@sha256:DIGEST` or ask for one.
+On older launchers, check `command -v skopeo` only if spawn help requires
+it for this image. Stop if a required tool is unavailable.
+
 On launchers whose spawn help shows `lean` as the default variant, omitting
 both options uses the pinned catalog entry for `lean`.
 

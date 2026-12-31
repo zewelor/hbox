@@ -107,6 +107,8 @@ func TestImageCatalog(t *testing.T) {
 		"invalid name":      strings.Replace(original, "rust", "bad name", 1),
 		"control character": strings.Replace(original, "Cargo tests", `Cargo\ntests`, 1),
 		"bare digest":       strings.Replace(original, "registry.example.org:5000/org/group/build-tools@", "", 1),
+		"uppercase host":    strings.Replace(original, "registry.example.org", "REGISTRY.example.org", 1),
+		"private host":      strings.Replace(original, "registry.example.org", "registry", 1),
 		"short name":        strings.Replace(original, "registry.example.org:5000/", "", 1),
 		"tag":               strings.Replace(original, "@sha256:", ":latest", 1),
 		"empty component":   strings.Replace(original, "/org/", "//", 1),

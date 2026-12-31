@@ -87,11 +87,29 @@ func fetchImages(ctx context.Context) ([]byte, error) {
 
 var variantName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
-// Require an explicit registry, repository path and immutable digest.
-// Catalog entries never rely on a default registry or a mutable tag.
-var pinnedImage = regexp.MustCompile(
-	`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?(:[0-9]+)?` +
-		`(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)+@sha256:[a-f0-9]{64}$`)
+const (
+	registryLabel  = "[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?"
+	registryHost   = "(" + registryLabel + `\.)+` + registryLabel + "(:[0-9]+)?"
+	repositoryPath = `(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)+`
+	imageDigest    = `@sha256:[a-f0-9]{64}`
+	imageTag       = `:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}`
+)
+
+// Catalog entries require a lowercase dotted registry host and an immutable digest.
+var pinnedImage = regexp.MustCompile("^" + registryHost + repositoryPath + imageDigest + "$")
+
+// Custom images also allow localhost or a private registry with an explicit port.
+var customImage = regexp.MustCompile("^((" + registryHost + "|localhost|" + registryLabel + ":[0-9]+)" +
+	repositoryPath + ")(" + imageDigest + "|" + imageTag + ")?$")
+
+// OpenShell interprets an existing file with one of these suffixes as a rootfs
+// archive, even if its path also looks like a registry image.
+var rootfsArchive = regexp.MustCompile(`(?i)\.(tar|tar\.gz|tgz)$`)
+
+func validImage(ref string) bool {
+	match := customImage.FindStringSubmatch(ref)
+	return match != nil && len(match[1]) <= 255 && !rootfsArchive.MatchString(ref)
+}
 
 func parseImages(body []byte) ([]imageVariant, error) {
 	var entries []imageVariant
@@ -107,7 +125,7 @@ func parseImages(body []byte) ([]imageVariant, error) {
 			return nil, fmt.Errorf("invalid or duplicate image variant %q", entry.Name)
 		}
 		seen[entry.Name] = true
-		if !pinnedImage.MatchString(entry.Image) {
+		if !pinnedImage.MatchString(entry.Image) || entry.Image != strings.ToLower(entry.Image) {
 			return nil, fmt.Errorf("invalid pinned image for %s", entry.Name)
 		}
 		if strings.TrimSpace(entry.Description) == "" || strings.IndexFunc(entry.Description, unicode.IsControl) >= 0 {

@@ -249,7 +249,7 @@ func TestArguments(test *testing.T) {
 	excludes(t, out, "--task", "--exec", "--detach")
 	out, _ = cli(t, "", 0, "spawn", "--help")
 	contains(t, out, "--empty", "PROMPT", "--image", "--variant NAME", "--size", "--input FILE", "/sandbox/inputs")
-	contains(t, out, "default: lean", "Requires skopeo.")
+	contains(t, out, "default: lean", "Tags can change", "registry/repo@sha256:DIGEST")
 	excludes(t, out, "--task", "--exec", "--detach")
 	out, _ = cli(t, "", 0, "images", "--help")
 	contains(t, out, "--refresh", "--json", "--variant")
@@ -554,21 +554,47 @@ func TestSpawnImage(test *testing.T) {
 		t.Fatal(err)
 	}
 	const image = "registry.example.org:5000/team/codex"
-	pinned := image + "@sha256:" + strings.Repeat("b", 64)
-	t.env["PINNED"] = pinned
-	tool(t, "skopeo", `[[ "$*" == "inspect --no-tags --format {{.Name}}@{{.Digest}} docker://$REF" ]]
-echo "$PINNED"`)
-	for _, ref := range []string{image + ":dev", pinned} {
-		t.env["REF"] = ref
-		put(t, "calls", "")
-		cli(t, "", 1, "spawn", "demo", "--empty", "--image", ref)
-		contains(t, read(t, "calls"), "--from "+pinned+" --cpu")
-	}
+	digest := "@sha256:" + strings.Repeat("b", 64)
 	tool(t, "skopeo", "exit 4")
-	put(t, "calls", "")
-	_, stderr := cli(t, "", 1, "spawn", "demo", "--empty", "--image", image)
-	contains(t, stderr, "skopeo inspect failed (4)")
-	excludes(t, read(t, "calls"), "sandbox create")
+	for _, ref := range []string{
+		image + ":dev", image, image + digest,
+		"registry:5000/team/image" + digest, "REGISTRY.example.org/team/image" + digest,
+		"localhost/team/image:RC_1.2-3", "ghcr.io/team/image:" + strings.Repeat("a", 128),
+	} {
+		put(t, "calls", "")
+		_, stderr := cli(t, "", 1, "spawn", "demo", "--empty", "--image", ref)
+		contains(t, stderr, "openshell sandbox failed (99)")
+		calls := read(t, "calls")
+		contains(t, calls, "sandbox create", "--from "+ref+" --cpu")
+		excludes(t, calls, "skopeo")
+	}
+}
+
+func TestInvalidImage(test *testing.T) {
+	test.Parallel()
+	fixture := setup(test)
+	tool(fixture, "skopeo", "exit 4")
+	put(fixture, "example.org/image:root.TAR.GZ", "local file")
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	for _, ref := range []string{
+		"rootfs.tar", "./rootfs.tar", "/tmp/image", "Dockerfile", "oci:layout",
+		"https://example.org/image", "docker://example.org/image", "team/image:dev",
+		"example.org/rootfs.tar", "example.org/image:root.TAR.GZ", "example.org/image:root.tGz",
+		"example.org/team/image:", "example.org/team/image:bad:tag", "example.org/team/image:dev" + digest,
+		"example.org/team/image:" + strings.Repeat("a", 129),
+		"registry.example.org/team/image@sha256:abc",
+		"regi\u017ftry.example.org/team/image" + digest,
+		"example.org/" + strings.Repeat("a", 256-len("example.org/")) + digest,
+		"registry.example.org/../image" + digest, "user:pass@example.org/image" + digest,
+		"rootfs.tar" + digest, "example.org/image" + digest + ".tgz",
+	} {
+		test.Run(ref, func(test *testing.T) {
+			t := fixture.subtest(test)
+			_, stderr := cli(t, "", 2, "spawn", "demo", "--empty", "--image", ref)
+			contains(t, stderr, "--image")
+			check(t, read(t, "calls"), "")
+		})
+	}
 }
 
 func TestDestroy(test *testing.T) {
