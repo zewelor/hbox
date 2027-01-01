@@ -51,6 +51,11 @@ network_policies:
         protocol: rest
         access: read-only
         enforcement: enforce
+  mise_sigstore:
+    binaries:
+      - path: /usr/local/bin/mise
+    endpoints:
+      - { host: tuf-repo-cdn.sigstore.dev, port: 443, protocol: rest, access: read-only, enforcement: enforce }
   npm:
     binaries:
       - path: /usr/local/bin/node

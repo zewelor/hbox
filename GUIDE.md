@@ -383,6 +383,10 @@ no GitHub credentials. Keep private data out of URLs and logs. Adding proxy
 routes can also enable API and raw file access in existing sandboxes whose
 policies already allow those hosts.
 
+For signature verification, `/usr/local/bin/mise` and its child processes
+can read Sigstore trust metadata from `tuf-repo-cdn.sigstore.dev` over HTTPS.
+The proxy must also allow this host. Keep signature verification enabled.
+
 ### TLS errors
 
 Herdr keeps the environment it started with. If TLS fails, compare the

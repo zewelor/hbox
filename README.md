@@ -163,6 +163,18 @@ supported package registries. hbox supplies no GitHub credentials. Keep
 secrets and private package names out of requests. Updating hbox leaves
 existing sandboxes unchanged.
 
+In a new `full` or `rea` sandbox, Codex can use `mise` to install a pinned
+tool from GitHub Releases and verify its signature with Sigstore metadata.
+For example, have Codex run these commands inside the sandbox.
+
+```sh
+mise install golangci-lint@2.16.0
+mise exec golangci-lint@2.16.0 -- golangci-lint version
+```
+
+Other sources may be blocked. Keep signature verification enabled.
+The default `lean` image does not include `mise`.
+
 See [network access and TLS](GUIDE.md#network-access) or
 [troubleshooting](GUIDE.md#troubleshooting) if a request fails.
 

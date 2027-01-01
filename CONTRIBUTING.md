@@ -84,6 +84,14 @@ curl -I https://github.com/zewelor/hbox
 curl -q -X POST -o /dev/null https://github.com/mikefarah/yq/releases/latest/download/checksums
 ```
 
+For Sigstore policy changes, use a fresh `full` sandbox. Have Codex run the
+[mise example](README.md#network-access) with signature verification enabled.
+Require version 2.16.0 and an allowed request from `/usr/local/bin/mise` to
+`tuf-repo-cdn.sigstore.dev` in `openshell logs NAME`. From a separate
+`hbox shell NAME`, run `curl -I https://tuf-repo-cdn.sigstore.dev/` and
+confirm an explicit policy denial in the logs. Reconnect and verify reuse
+with `MISE_OFFLINE=1 MISE_AUTO_INSTALL=0 mise exec golangci-lint@2.16.0 -- golangci-lint version`.
+
 For registry changes, use the following checks.
 Check the executable paths in [the embedded policy](cmd/hbox/policy.yaml) and try
 these downloads from a temporary directory with the matching tools installed.
