@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Use when asked to work on the current repository in an OpenShell sandbox, delegate a task through hbox, resume an hbox task, collect its work for local review, or help with detaching or cleaning up an existing hbox session (hbox or OpenShell?). For how-to questions, read this skill and advise without running any checks or commands. Exclude OpenShell setup, troubleshooting and sessions created outside hbox.
+description: Use when asked to work on the current repository in an OpenShell sandbox, delegate a task through hbox, locate the conversation or open an hbox preview in Sheprd, resume an hbox task, collect its work for local review, or help with detaching or cleaning up an existing hbox session (hbox or OpenShell?). For how-to questions, read this skill and advise without running any checks or commands. Exclude OpenShell setup, troubleshooting and sessions created outside hbox.
 ---
 
 # Delegate to hbox
@@ -10,6 +10,23 @@ Do not run commands, even help or gateway checks.
 
 Read and follow each linked procedure before its step. If a required
 reference is unavailable, report the gap and stop that step.
+
+## Sheprd preview
+
+For a tab lookup alone, run [sheprd-tab.sh](sheprd-tab.sh) with Bash and
+no arguments from the conversation's original directory. Report the result
+and stop without contacting the gateway.
+
+After a new launch, unless the user opted out, run
+`bash /path/to/sheprd-tab.sh --auto NAME` once. The script detects Sheprd.
+For existing sessions, run it without `--auto` only on request.
+First verify a live Codex with `hbox status NAME`. Use the script beside
+this skill from the original directory with local desktop access.
+A skipped preview does not affect the task. Report access errors or
+ambiguous matches. A tab ID alone does not prove connection. If uncertain,
+check the viewer with `herdr-core get`. Never type into a guessed tab,
+retry blindly or repeat spawn. Share `hbox attach NAME` on failure and
+continue monitoring. For preview alone, stop without collecting or deleting.
 
 ## Finish an existing hbox session
 

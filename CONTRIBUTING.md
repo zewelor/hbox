@@ -7,7 +7,7 @@ Run these required offline checks on Linux with Go, Git, Bash, jq, coreutils, go
 OpenShell and Herdr. They require no gateway or credentials.
 Use the golangci-lint release pinned in [Verify](.github/workflows/verify.yaml).
 With mise, run `mise x golangci-lint@VERSION -- golangci-lint run` with that
-version in place of the last command below. Before working offline, run
+version in place of `golangci-lint run` below. Before working offline, run
 `go mod download` once to cache Rapid, the only test dependency outside the
 standard library.
 
@@ -16,6 +16,7 @@ go test ./...
 go mod tidy -diff
 go build -o /dev/null ./cmd/hbox
 golangci-lint run
+bash plugins/sheprd-tab_test.sh
 ```
 
 The offline tests exercise Git round trips, interrupted transfers, gateway
@@ -136,6 +137,20 @@ still available. In disposable fixtures, test `status`, `shell` and `attach`
 as the first contact after stopping Herdr. Verify an already running Herdr
 server keeps its environment. With Herdr stopped and edits finished, also
 check that collection succeeds without starting it.
+
+### Sheprd preview
+
+Use a disposable local Herdr 2 Space and a second Space in the same window.
+From a working Codex thread in the first, run the
+[helper](plugins/hbox/skills/delegate/sheprd-tab.sh) with Bash and no arguments.
+Compare its result with `sheprd tab list --json`. To test without a gateway,
+put a temporary executable named `hbox` first on the helper's PATH that prints
+its arguments and waits for input. Run the helper twice concurrently with
+different sandbox names while switching to the second Space. Verify both
+returned terminal IDs appear in the first Space with the expected arguments
+and that the second stays selected. Also test a viewer that exits immediately.
+With a real sandbox, confirm the new tab displays Codex and detaching leaves
+the remote session running.
 
 ## Attribution
 

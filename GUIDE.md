@@ -354,6 +354,25 @@ connected. See the [dependency workflow](plugins/hbox/skills/delegate/dependenci
 for failed downloads and permissions. If interrupted, resume to check
 any temporary access rules.
 
+After a successful launch, the skill uses `--auto` to detect Sheprd and
+open `hbox attach NAME` in another tab of the conversation's Space.
+If Sheprd is unavailable or the conversation has no local tab, the skill
+continues monitoring without opening a preview. You can also ask to skip it.
+For an existing session, ask `$hbox:delegate Open a Sheprd preview for NAME`.
+The [helper](plugins/hbox/skills/delegate/sheprd-tab.sh) uses Bash, jq and
+the local Codex session index. It expects one Sheprd window and a unique
+matching conversation name. A name previously used by another conversation
+also counts as ambiguous because a tab can still show its old title.
+The helper works with the shared Codex daemon.
+
+The helper starts a separate Herdr terminal with the
+[`sheprd.workspace` label](https://github.com/sheprd-labs/sheprd/blob/e624476351b71037cd424b451a0f4d472844294d/crates/sheprd-session/src/saved.rs#L96-L110).
+Sheprd adds it to the Space without the helper changing focus or typing
+into an existing shell. This depends on Sheprd's terminal adoption behavior.
+If the tab cannot be confirmed, check the reported terminal before opening
+another one. You can always run `hbox attach NAME` manually when hbox is
+free. A preview failure leaves the remote task running.
+
 Save the sandbox name and base commit. After launch the task runs remotely
 even with your laptop closed. Check progress with `hbox status NAME`.
 To return, open Codex in the original worktree and substitute the saved
